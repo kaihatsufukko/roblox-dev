@@ -63,7 +63,7 @@
 - トレード、ガチャ（ランダム有料アイテムは今後も作らない方針）
 - フレンド招待報酬
 - 観戦カメラの作り込み、リプレイ
-- Robux 商品のうち、MVP後に検討（保留）のものは仕組みの下準備にとどめる。MVPで売るのは承認済みの2つ（ネオンスキンセット 199 R$、単品限定スキン 75 R$）だけ（economy-and-shop.md §3）
+- Robux 商品のうち、MVP後に検討（保留）のものは仕組みの下準備にとどめる。MVPで売るのは承認済みの2つ（ネオンスキンセット 199 R$、単品限定スキン 75 R$。どちらも Game Pass で、単品限定スキンはスキンごとに1つ）だけ（economy-and-shop.md §3）。ZENII 2倍パス・ブースト・ZENIIパックはオーナー指示で案として復活したが、仮価格で確定まで実装しない（economy-and-shop.md §3.4）
 
 ### 2.3 スケジュール目安
 
@@ -486,6 +486,7 @@ ThrowConfig.ItemOrder = { "Ball", "Bouncer", "BeachBall", "Barrel", "Crate" } ::
 - 名前: **ZENII**（オーナー決定 2026-11-10。UI では「Z」と短く書いてもよい）
 - 用途: 見た目アイテムを買うだけ（強さに関係しない）。
 - 付与タイミング: Results フェーズの開始時にサーバーで計算・付与・保存。
+- ZENII倍率の案（2倍パス・ブースト。仮・確定まで実装しない）: 下の式で出したラウンド報酬に、サーバーが最後に倍率をかける（最大2倍）。**点数・順位・順位報酬の判定には影響しない**（economy-and-shop.md §3.4）。
 
 ### 9.2 ラウンド報酬の式
 
@@ -598,9 +599,16 @@ ThrowConfig.ItemOrder = { "Ball", "Bouncer", "BeachBall", "Barrel", "Crate" } ::
 | `ItemSpawnService.luau` | アイテム生成・拾う判定・消滅 |
 | `GimmickService.luau` | ボヨンパッド・まとの生成と反応 |
 | `RewardService.luau` | 結果発表時の報酬計算・付与 |
-| `DataService.luau` | DataStore 読み書き（UpdateAsync、リトライ、退出時・120秒ごと保存、セッションロック） |
-| `ShopService.luau` | 購入・装備（コイン）。Robux は後で `MarketplaceService.ProcessReceipt` |
-| `CosmeticService.luau` | スキン・着地エフェクトの適用（当たり判定に影響しない飾りだけ） |
+| `DataService.luau` | DataStore 読み書き。決まり（下記）を守る |
+| `ShopService.luau` | 購入・装備（コイン）。Game Pass は `UserOwnsGamePassAsync` で所持確認。Developer Product（ZENIIパック等、案）は `MarketplaceService.ProcessReceipt` |
+| `CosmeticService.luau` | スキン・着地エフェクトの適用（当たり判定に影響しない飾りだけ）。スキンは透明度0固定、`Reflectance` 不使用、飾りは本体のサイズの100%以内（economy-and-shop.md §1.2） |
+
+**保存（DataService）の決まり**
+
+- `game:BindToClose` で、サーバー終了時に **全員分** を保存する（全員の保存が終わるまで待つ）。
+- **読み込みに失敗したプレイヤーのデータは保存しない**（空のデータで本物を上書きしないため）。失敗中は購入・報酬付与も止め、本人に再接続を促す。
+- 書き込みは `UpdateAsync`＋リトライ（間隔を伸ばしながら）。退出時と120秒ごとにも保存し、セッションロックを使う。
+- 購入は `ProcessReceipt` で、PurchaseId とデータを **保存が成功してから** `Enum.ProductPurchaseDecision.PurchaseGranted` を返す。保存に失敗したら `NotProcessedYet` を返す（Roblox が再試行する）。
 | `RemoteGuard.luau` | Remote ごとのレート制限と引数の型チェック |
 
 ### 10.4 src/client（StarterPlayerScripts/Client）
@@ -660,9 +668,10 @@ ThrowConfig.ItemOrder = { "Ball", "Bouncer", "BeachBall", "Barrel", "Crate" } ::
 | ノックバック・距離 | 被弾者をサーバー所有にして速度を与え、距離もサーバーで測る |
 | 点数・コンボ・順位・報酬 | すべてサーバー計算。クライアントは表示だけ |
 | ショップ | 値段はサーバー側の ShopCatalog を見る。残高・所持済みを確認。装備は所持品だけ |
-| Robux 購入 | `ProcessReceipt` は PurchaseId を保存して二重付与しない。Game Pass は `UserOwnsGamePassAsync` で確認 |
+| Robux 購入 | Game Pass（ネオンスキンセット、単品限定スキン）は `UserOwnsGamePassAsync` で確認。Developer Product を使うとき（案）は `ProcessReceipt` で PurchaseId を保存して二重付与せず、保存成功後に `PurchaseGranted` を返す |
 | Remote 全般 | 引数の型チェック。Remote ごとのレート制限（例: `ThrowChargeStart` 毎秒10回まで、`ShopPurchase` 毎秒2回まで。超えたら黙って捨てる） |
-| データ保存 | UpdateAsync、失敗時のリトライ、保存失敗中は購入を止める |
+| データ保存 | `UpdateAsync`＋リトライ、`game:BindToClose` で全員分保存、読み込み失敗のデータは保存しない（上書き防止）、保存失敗中は購入を止める（§10.3） |
+| スキンの見た目 | 透明度0固定、`Reflectance` 不使用、飾りは本体のサイズの100%以内。投げる物が見えにくくなる見た目は禁止 |
 
 ---
 
@@ -688,3 +697,16 @@ ThrowConfig.ItemOrder = { "Ball", "Bouncer", "BeachBall", "Barrel", "Crate" } ::
 | 16 | 残り10秒のラストスパートで点数倍率を付けるか | 付けない（出現間隔だけ短縮） | テスト後 |
 | 17 | 2人戦のコンボ（同じ相手の2回目が減衰でコンボ対象外になり、まとの再出現8秒は窓3秒を超える） | 得点減衰は維持し、同じ相手でも3秒に1回までコンボ加算する案をテスト後に検討 | テスト後 |
 | 18 | はねっこの数値（ボールより小さく水平ノックバックも弱い）と、特殊アイテム所持中にボールへ切り替えられるか | 今は強制装備。数値は水平40〜45・クールダウン0.6秒案をテストで比較 | テスト後 |
+| 19 | ZENII系の商品（2倍パス・ブースト・パック。economy-and-shop.md §3.4）の価格と、初勝利ボーナスを倍率に含めるか | 仮価格。確定まで実装しない | オーナー |
+
+---
+
+## 13. 公開前のチェックリスト
+
+| # | 項目 | 状態 |
+|---|---|---|
+| 1 | Roblox の **Maturity & Compliance アンケートの回答**（年齢区分の質問に正しく答える。内容を変えたら答え直す） | 未 |
+| 2 | 保存の決まり（§10.3）の確認: `BindToClose` で全員分保存、読み込み失敗のデータを保存しない、`UpdateAsync`＋リトライ | 未 |
+| 3 | Robux 商品の確認: Game Pass の ID と価格、購入と所持確認、二重付与なし（Developer Product を使う場合は `ProcessReceipt`） | 未 |
+| 4 | スキンの見た目ルール（透明度0、`Reflectance` なし、飾りは本体の100%以内）のテストが通る | 未 |
+| 5 | スマホ実機での操作確認 | 未 |
