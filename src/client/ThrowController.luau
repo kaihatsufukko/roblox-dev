@@ -1,6 +1,7 @@
 --!strict
--- 入力: 左クリック/タッチを押している間チャージ、離したら ThrowRequest を送る。
--- 方向はマウスならマウスのヒット地点へ、タッチならカメラの向き。最終判定はサーバー。
+-- 入力: 左クリック/タッチを押したら ThrowChargeStart、離したら ThrowRelease(方向) を送る。
+-- 強さ（チャージ時間）とアイテムはサーバーが決める。クライアント側のチャージ時刻は UI 表示用のみ。
+-- 方向はマウスならマウスのヒット地点へ、タッチならカメラの向き。
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -9,14 +10,10 @@ local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local ThrowConfig = require(Shared:WaitForChild("ThrowConfig"))
-local ThrowLogic = require(Shared:WaitForChild("ThrowLogic"))
 
 local player = Players.LocalPlayer
 
 local ThrowController = {}
-
--- 後で UI から切り替えられるように公開
-ThrowController.selectedItemId = ThrowConfig.DefaultItemId
 
 local MAX_AIM_DISTANCE = 1000
 
@@ -81,15 +78,16 @@ local function isThrowInput(input: InputObject): boolean
 	return input.UserInputType == Enum.UserInputType.MouseButton1 or input.UserInputType == Enum.UserInputType.Touch
 end
 
-local function beginCharge(input: InputObject)
+local function beginCharge(input: InputObject, startRemote: RemoteEvent)
 	if chargeInput then
 		return
 	end
 	chargeInput = input
 	chargeStartedAt = os.clock()
+	startRemote:FireServer()
 end
 
-local function releaseCharge(input: InputObject, remote: RemoteEvent)
+local function releaseCharge(input: InputObject, releaseRemote: RemoteEvent)
 	local current = chargeInput
 	if current == nil or chargeStartedAt == nil then
 		return
@@ -101,16 +99,15 @@ local function releaseCharge(input: InputObject, remote: RemoteEvent)
 	if not same then
 		return
 	end
-	local startedAt = chargeStartedAt :: number
 	chargeInput = nil
 	chargeStartedAt = nil
 
-	local power = ThrowLogic.powerFromCharge(os.clock() - startedAt)
 	local dir = computeAimDirection(input)
 	if not dir then
+		-- 送らなければサーバー側のチャージは次の Start で上書きされるか、古くなって無効になる
 		return
 	end
-	remote:FireServer(ThrowController.selectedItemId, power, { x = dir.X, y = dir.Y, z = dir.Z })
+	releaseRemote:FireServer({ x = dir.X, y = dir.Y, z = dir.Z })
 end
 
 -- 0..1 のチャージ率（UI 用）
@@ -122,20 +119,21 @@ function ThrowController.getChargeAlpha(): number
 end
 
 function ThrowController.start()
-	local remote = Shared:WaitForChild("ThrowRequest") :: RemoteEvent
+	local startRemote = Shared:WaitForChild("ThrowChargeStart") :: RemoteEvent
+	local releaseRemote = Shared:WaitForChild("ThrowRelease") :: RemoteEvent
 
 	UserInputService.InputBegan:Connect(function(input, gameProcessed)
 		-- UI ボタンやサムスティック上の入力は無視
 		if gameProcessed or not isThrowInput(input) then
 			return
 		end
-		beginCharge(input)
+		beginCharge(input, startRemote)
 	end)
 
 	-- 離したときは gameProcessed でも解除する（押しっぱなし防止）
 	UserInputService.InputEnded:Connect(function(input)
 		if isThrowInput(input) then
-			releaseCharge(input, remote)
+			releaseCharge(input, releaseRemote)
 		end
 	end)
 end

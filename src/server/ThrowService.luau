@@ -1,6 +1,8 @@
 --!strict
--- サーバー側の投げる処理。RemoteEvent "ThrowRequest" を受けて検証し、投射物を生成する。
--- 生成位置・速度はサーバーが決める（クライアントからは itemId / power / 方向 のみ）。
+-- サーバー側の投げる処理。
+--   ThrowChargeStart()      : 押し始め。サーバー時刻を記録
+--   ThrowRelease(direction) : 離した。経過時間から power を計算して投射物を生成
+-- クライアントから受け取るのは方向だけ。アイテム・強さ・クールダウン・同時数・生成位置はサーバーが決める。
 
 local Debris = game:GetService("Debris")
 local Players = game:GetService("Players")
@@ -67,19 +69,21 @@ local function makeProjectile(item: ThrowConfig.ItemDef): Part
 	return part
 end
 
-local function onThrowRequest(player: Player, itemId: any, power: any, direction: any)
+local function onChargeStart(player: Player)
+	ThrowLogic.beginCharge(getState(player), os.clock())
+end
+
+local function onRelease(player: Player, direction: any)
 	local state = getState(player)
 	local now = os.clock()
-	local req: ThrowLogic.ThrowRequest = {
-		itemId = itemId,
-		power = power,
-		direction = toVec3Table(direction),
-	}
+	-- 検証結果に関係なくチャージは消費する（1 回の Start で複数回投げられないように）
+	local chargeStartedAt = ThrowLogic.takeCharge(state)
+	local dirTable = toVec3Table(direction)
 
-	local ok, reason = ThrowLogic.validateRequest(req, state, now)
+	local ok, reason = ThrowLogic.validateRelease(state, chargeStartedAt, dirTable, now)
 	if not ok then
-		-- 不正/連打はよくあるので warn は控えめに
-		if reason ~= "cooldown" and reason ~= "too_many_projectiles" then
+		-- 連打・長押し放置はよくあるので warn は控えめに
+		if reason ~= "cooldown" and reason ~= "too_many_projectiles" and reason ~= "stale_charge" then
 			warn(`[ThrowService] rejected {player.Name}: {reason}`)
 		end
 		return
@@ -90,8 +94,10 @@ local function onThrowRequest(player: Player, itemId: any, power: any, direction
 		return
 	end
 
-	local item = ThrowConfig.getItem(itemId) :: ThrowConfig.ItemDef
-	local d = ThrowLogic.normalizeDirection(req.direction)
+	-- アイテムと強さはサーバー側の状態・時刻だけで決める
+	local item = ThrowConfig.getItem(state.equippedItemId) :: ThrowConfig.ItemDef
+	local power = ThrowLogic.powerFromTimestamps(chargeStartedAt :: number, now)
+	local d = ThrowLogic.normalizeDirection(dirTable)
 	local dir = Vector3.new(d.x, d.y, d.z)
 	local speed = ThrowLogic.computeSpeed(item.id, power)
 
@@ -117,6 +123,26 @@ local function onThrowRequest(player: Player, itemId: any, power: any, direction
 	Debris:AddItem(part, ThrowConfig.ProjectileLifetime)
 end
 
+local function createRemote(name: string): RemoteEvent
+	local old = Shared:FindFirstChild(name)
+	if old then
+		old:Destroy()
+	end
+	local remote = Instance.new("RemoteEvent")
+	remote.Name = name
+	remote.Parent = Shared
+	return remote
+end
+
+-- 装備変更（サーバー内から呼ぶ。クライアント要求を通す場合は呼び出し側で所持確認などをすること）
+function ThrowService.setEquippedItem(player: Player, itemId: string): boolean
+	return ThrowLogic.setEquippedItem(getState(player), itemId)
+end
+
+function ThrowService.getEquippedItem(player: Player): string
+	return getState(player).equippedItemId
+end
+
 function ThrowService.start()
 	-- 実行時に作る（編集時の Workspace には触れない）
 	local existing = Workspace:FindFirstChild("Projectiles")
@@ -128,10 +154,8 @@ function ThrowService.start()
 		projectilesFolder.Parent = Workspace
 	end
 
-	local remote = Instance.new("RemoteEvent")
-	remote.Name = "ThrowRequest"
-	remote.Parent = Shared
-	remote.OnServerEvent:Connect(onThrowRequest)
+	createRemote("ThrowChargeStart").OnServerEvent:Connect(onChargeStart)
+	createRemote("ThrowRelease").OnServerEvent:Connect(onRelease)
 
 	Players.PlayerRemoving:Connect(function(player)
 		states[player] = nil

@@ -104,54 +104,85 @@ do
 	check("normalize overflow -> zero", big.x == 0 and big.y == 0 and big.z == 0)
 end
 
-print("ThrowLogic.validateRequest")
-local DIR = { x = 0, y = 0.2, z = -1 }
-local function req(itemId: any, power: any, direction: any): ThrowLogic.ThrowRequest
-	return { itemId = itemId, power = power, direction = direction }
+print("ThrowLogic.powerFromTimestamps")
+do
+	local T = ThrowConfig.MaxChargeTime
+	check("same time -> min", ThrowLogic.powerFromTimestamps(100, 100) == ThrowConfig.MinPower)
+	check("full charge -> max", ThrowLogic.powerFromTimestamps(100, 100 + T) == ThrowConfig.MaxPower)
+	check("half charge -> mid", near(ThrowLogic.powerFromTimestamps(100, 100 + T / 2), 0.6))
+	check("over charge -> max", ThrowLogic.powerFromTimestamps(100, 100 + T * 3) == ThrowConfig.MaxPower)
+	check("release before start -> min", ThrowLogic.powerFromTimestamps(100, 90) == ThrowConfig.MinPower)
+	check("NaN start -> min", ThrowLogic.powerFromTimestamps(NAN, 100) == ThrowConfig.MinPower)
+	check("-inf start -> min (not max)", ThrowLogic.powerFromTimestamps(-INF, 100) == ThrowConfig.MinPower)
+	check("inf release -> min (not max)", ThrowLogic.powerFromTimestamps(100, INF) == ThrowConfig.MinPower)
 end
-local function reasonOf(r: ThrowLogic.ThrowRequest, state: ThrowLogic.ThrowState?, now: number?): string?
-	local ok, reason = ThrowLogic.validateRequest(r, state or ThrowLogic.newState(), now or 100)
+
+print("ThrowLogic state / equip / charge")
+do
+	local s = ThrowLogic.newState()
+	check("new state default item", s.equippedItemId == ThrowConfig.DefaultItemId)
+	check("new state no charge", s.chargeStartedAt == nil)
+	check("equip known item", ThrowLogic.setEquippedItem(s, "Ball") and s.equippedItemId == "Ball")
+	check("equip unknown rejected", not ThrowLogic.setEquippedItem(s, "Nope") and s.equippedItemId == "Ball")
+	check("equip non-string rejected", not ThrowLogic.setEquippedItem(s, 42) and s.equippedItemId == "Ball")
+
+	ThrowLogic.beginCharge(s, 10)
+	check("beginCharge records time", s.chargeStartedAt == 10)
+	ThrowLogic.beginCharge(s, 12)
+	check("beginCharge overwrites", s.chargeStartedAt == 12)
+	check("takeCharge returns time", ThrowLogic.takeCharge(s) == 12)
+	check("takeCharge clears", s.chargeStartedAt == nil)
+	check("takeCharge empty -> nil", ThrowLogic.takeCharge(s) == nil)
+	check("chargeTimeout > MaxChargeTime", ThrowLogic.chargeTimeout() > ThrowConfig.MaxChargeTime)
+end
+
+print("ThrowLogic.validateRelease")
+local DIR = { x = 0, y = 0.2, z = -1 }
+local NOW = 100
+local START = NOW - 0.5
+local function reasonOf(state: ThrowLogic.ThrowState?, start: number?, dir: any, now: number?): string?
+	local ok, reason = ThrowLogic.validateRelease(state or ThrowLogic.newState(), start, dir, now or NOW)
 	return if ok then "ok" else reason
 end
 
-check("valid request", reasonOf(req("Ball", 0.5, DIR)) == "ok")
-check("valid min power", reasonOf(req("Ball", ThrowConfig.MinPower, DIR)) == "ok")
-check("valid max power", reasonOf(req("Ball", ThrowConfig.MaxPower, DIR)) == "ok")
-check("non-table request", reasonOf(("x" :: any) :: ThrowLogic.ThrowRequest) == "bad_request")
+check("valid release", reasonOf(nil, START, DIR) == "ok")
+check("instant release ok", reasonOf(nil, NOW, DIR) == "ok")
+check("release at timeout ok", reasonOf(nil, NOW - ThrowLogic.chargeTimeout(), DIR) == "ok")
 
-check("unknown itemId", reasonOf(req("Nope", 0.5, DIR)) == "unknown_item")
-check("nil itemId", reasonOf(req(nil, 0.5, DIR)) == "unknown_item")
-check("numeric itemId", reasonOf(req(1, 0.5, DIR)) == "unknown_item")
-check("table itemId", reasonOf(req({}, 0.5, DIR)) == "unknown_item")
+check("no start", reasonOf(nil, nil, DIR) == "no_charge")
+check("start in future", reasonOf(nil, NOW + 1, DIR) == "no_charge")
+check("start NaN", reasonOf(nil, NAN, DIR) == "no_charge")
+check("start -inf", reasonOf(nil, -INF, DIR) == "no_charge")
+check("stale start", reasonOf(nil, NOW - ThrowLogic.chargeTimeout() - 0.01, DIR) == "stale_charge")
+check("very old start", reasonOf(nil, 0, DIR, 1e6) == "stale_charge")
 
-check("power NaN", reasonOf(req("Ball", NAN, DIR)) == "bad_power")
-check("power inf", reasonOf(req("Ball", INF, DIR)) == "bad_power")
-check("power -inf", reasonOf(req("Ball", -INF, DIR)) == "bad_power")
-check("power string", reasonOf(req("Ball", "1", DIR)) == "bad_power")
-check("power nil", reasonOf(req("Ball", nil, DIR)) == "bad_power")
-check("power too low", reasonOf(req("Ball", 0.1, DIR)) == "power_out_of_range")
-check("power zero", reasonOf(req("Ball", 0, DIR)) == "power_out_of_range")
-check("power too high", reasonOf(req("Ball", 1.01, DIR)) == "power_out_of_range")
+check("dir zero vector", reasonOf(nil, START, { x = 0, y = 0, z = 0 }) == "bad_direction")
+check("dir tiny vector", reasonOf(nil, START, { x = 1e-9, y = 0, z = 0 }) == "bad_direction")
+check("dir NaN", reasonOf(nil, START, { x = NAN, y = 0, z = 1 }) == "bad_direction")
+check("dir inf", reasonOf(nil, START, { x = INF, y = 0, z = 1 }) == "bad_direction")
+check("dir overflow magnitude", reasonOf(nil, START, { x = 1e200, y = 1e200, z = 0 }) == "bad_direction")
+check("dir string component", reasonOf(nil, START, { x = "1", y = 0, z = 0 }) == "bad_direction")
+check("dir missing component", reasonOf(nil, START, { x = 1, y = 0 }) == "bad_direction")
+check("dir string", reasonOf(nil, START, "forward") == "bad_direction")
+check("dir nil", reasonOf(nil, START, nil) == "bad_direction")
+check("dir array form", reasonOf(nil, START, { 1, 0, 0 }) == "bad_direction")
 
-check("dir zero vector", reasonOf(req("Ball", 0.5, { x = 0, y = 0, z = 0 })) == "bad_direction")
-check("dir tiny vector", reasonOf(req("Ball", 0.5, { x = 1e-9, y = 0, z = 0 })) == "bad_direction")
-check("dir NaN", reasonOf(req("Ball", 0.5, { x = NAN, y = 0, z = 1 })) == "bad_direction")
-check("dir inf", reasonOf(req("Ball", 0.5, { x = INF, y = 0, z = 1 })) == "bad_direction")
-check("dir overflow magnitude", reasonOf(req("Ball", 0.5, { x = 1e200, y = 1e200, z = 0 })) == "bad_direction")
-check("dir string component", reasonOf(req("Ball", 0.5, { x = "1", y = 0, z = 0 })) == "bad_direction")
-check("dir missing component", reasonOf(req("Ball", 0.5, { x = 1, y = 0 })) == "bad_direction")
-check("dir string", reasonOf(req("Ball", 0.5, "forward")) == "bad_direction")
-check("dir nil", reasonOf(req("Ball", 0.5, nil)) == "bad_direction")
-check("dir array form", reasonOf(req("Ball", 0.5, { 1, 0, 0 })) == "bad_direction")
+do
+	local s = ThrowLogic.newState()
+	s.equippedItemId = "Nope" -- setEquippedItem を経由しない破損状態
+	check("corrupt equipped item", reasonOf(s, START, DIR) == "unknown_item")
+end
 
 do
 	local state = ThrowLogic.newState()
 	local t0 = 100
-	check("first throw ok", reasonOf(req("Ball", 0.5, DIR), state, t0) == "ok")
-	ThrowLogic.recordThrow(state, "Ball", t0)
+	check("first throw ok", reasonOf(state, t0 - 0.5, DIR, t0) == "ok")
+	ThrowLogic.recordThrow(state, state.equippedItemId, t0)
 	check("activeCount incremented", state.activeCount == 1)
-	check("during cooldown", reasonOf(req("Ball", 0.5, DIR), state, t0 + ball.cooldown / 2) == "cooldown")
-	check("cooldown ends", reasonOf(req("Ball", 0.5, DIR), state, t0 + ball.cooldown) == "ok")
+	local mid = t0 + ball.cooldown / 2
+	check("during cooldown", reasonOf(state, mid - 0.1, DIR, mid) == "cooldown")
+	local after = t0 + ball.cooldown
+	check("cooldown ends", reasonOf(state, after - 0.1, DIR, after) == "ok")
 end
 
 do
@@ -162,15 +193,28 @@ do
 		ThrowLogic.recordThrow(state, "Ball", t)
 	end
 	local later = t + ball.cooldown + 1
-	check("at limit rejected", reasonOf(req("Ball", 0.5, DIR), state, later) == "too_many_projectiles")
+	check("at limit rejected", reasonOf(state, later - 0.5, DIR, later) == "too_many_projectiles")
 	state.activeCount += 1
-	check("over limit rejected", reasonOf(req("Ball", 0.5, DIR), state, later) == "too_many_projectiles")
+	check("over limit rejected", reasonOf(state, later - 0.5, DIR, later) == "too_many_projectiles")
 	state.activeCount -= 1
 	ThrowLogic.releaseProjectile(state)
-	check("after release ok", reasonOf(req("Ball", 0.5, DIR), state, later) == "ok")
+	check("after release ok", reasonOf(state, later - 0.5, DIR, later) == "ok")
 	local empty = ThrowLogic.newState()
 	ThrowLogic.releaseProjectile(empty)
 	check("release never negative", empty.activeCount == 0)
+end
+
+print("Charge flow (server simulation)")
+do
+	-- Start -> Release でチャージが消費され、同じ Start で 2 回目は投げられない
+	local s = ThrowLogic.newState()
+	ThrowLogic.beginCharge(s, 50)
+	local start1 = ThrowLogic.takeCharge(s)
+	check("flow: first release ok", reasonOf(s, start1, DIR, 51) == "ok")
+	check("flow: power from server time", near(ThrowLogic.powerFromTimestamps(start1 :: number, 51), ThrowLogic.powerFromCharge(1)))
+	ThrowLogic.recordThrow(s, s.equippedItemId, 51)
+	local start2 = ThrowLogic.takeCharge(s)
+	check("flow: replayed release rejected", reasonOf(s, start2, DIR, 60) == "no_charge")
 end
 
 print("ThrowLogic.spawnOffset")

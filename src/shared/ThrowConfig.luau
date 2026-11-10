@@ -22,6 +22,8 @@ local ThrowConfig = {}
 
 -- 全体設定
 ThrowConfig.MaxChargeTime = 1.5 -- この秒数でフルパワー
+-- ChargeStart から MaxChargeTime + この秒数を超えた Release は古いチャージとして拒否
+ThrowConfig.ChargeStaleGrace = 3
 ThrowConfig.MinPower = 0.2
 ThrowConfig.MaxPower = 1
 ThrowConfig.MaxProjectilesPerPlayer = 5 -- 同時に存在できる投射物数
