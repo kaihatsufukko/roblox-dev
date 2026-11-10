@@ -1,1 +1,6 @@
-print("Hello world, from client!")
+--!strict
+-- クライアントのエントリポイント
+
+local ThrowController = require(script.ThrowController)
+
+ThrowController.start()
