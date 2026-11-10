@@ -4,21 +4,17 @@
 local MathUtil = {}
 
 function MathUtil.clamp(n: number, lo: number, hi: number): number
-	if n < lo then
-		return lo
-	end
-	if n > hi then
-		return hi
-	end
-	return n
+	assert(lo <= hi, "MathUtil.clamp: lo must be <= hi")
+	return math.clamp(n, lo, hi)
 end
 
+-- math.lerp は t == 1 のとき b を厳密に返す
 function MathUtil.lerp(a: number, b: number, t: number): number
-	return a + (b - a) * t
+	return math.lerp(a, b, t)
 end
 
 function MathUtil.round(n: number): number
-	return if n >= 0 then math.floor(n + 0.5) else math.ceil(n - 0.5)
+	return math.round(n)
 end
 
 return MathUtil

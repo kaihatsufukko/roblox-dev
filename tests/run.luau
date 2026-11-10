@@ -30,6 +30,10 @@ check("lerp start", MathUtil.lerp(2, 8, 0) == 2)
 check("lerp end", MathUtil.lerp(2, 8, 1) == 8)
 check("round positive", MathUtil.round(1.5) == 2)
 check("round negative", MathUtil.round(-1.5) == -2)
+check("clamp lo > hi errors", not pcall(MathUtil.clamp, 5, 10, 0))
+check("round 0.49999999999999994 -> 0", MathUtil.round(0.49999999999999994) == 0)
+check("round 2^52+1 exact", MathUtil.round(2 ^ 52 + 1) == 2 ^ 52 + 1)
+check("lerp t=1 exact b", MathUtil.lerp(-8.7, 2.8, 1) == 2.8)
 
 local function near(a: number, b: number): boolean
 	return math.abs(a - b) < 1e-9
