@@ -1,51 +1,102 @@
 --!strict
--- セッション中（メモリ上）のプレイヤーデータ。
--- 今回は DataStore に保存しない（次の作業）。Profile は ProfileLogic の形（数値・文字列・配列だけ）なので、
--- そのまま DataStore の UpdateAsync に渡せる。保存を足すときは load/save をここに追加する。
+-- セッション中（メモリ上）のプレイヤーデータ。読み込み・保存は DataService が行い、ここに attach する。
+-- 報酬・購入は get() が返すプロフィールだけに書く。読み込み中・読み込み失敗（DataLogic.canUseProfile が false）の
+-- プレイヤーは get() が nil を返すので、報酬・購入は止まる。
 --
--- Player の属性: Zenii（所持 ZENII。表示用）
+-- Player の属性（表示用）:
+--   Zenii          所持 ZENII
+--   BoostExpiresAt 30分ブーストの期限（os.time。0 = なし）
+--   DataStatus     DataLogic.Status（"Failed" / "Lost" なら再接続を促す）
 
-local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local DataLogic = require(Shared:WaitForChild("DataLogic"))
+local MonetizationLogic = require(Shared:WaitForChild("MonetizationLogic"))
 local ProfileLogic = require(Shared:WaitForChild("ProfileLogic"))
 local RewardLogic = require(Shared:WaitForChild("RewardLogic"))
 
 local SessionDataService = {}
 
-local profiles: { [Player]: ProfileLogic.Profile } = {}
+type Entry = { profile: ProfileLogic.Profile?, status: DataLogic.Status }
 
-function SessionDataService.get(player: Player): ProfileLogic.Profile
-	local profile = profiles[player]
-	if not profile then
-		-- TODO(次の作業): DataStore から読み込む。読み込み失敗中は報酬の付与・購入を止める
-		profile = ProfileLogic.new()
-		profiles[player] = profile
+local entries: { [Player]: Entry } = {}
+
+local function publish(player: Player, entry: Entry)
+	player:SetAttribute("DataStatus", entry.status)
+	local profile = entry.profile
+	if profile and DataLogic.canUseProfile(entry.status) then
 		player:SetAttribute("Zenii", profile.zenii)
+		player:SetAttribute("BoostExpiresAt", profile.boostExpiresAt)
 	end
-	return profile
 end
 
--- 報酬を加算して新しい残高を返す
-function SessionDataService.applyReward(player: Player, breakdown: RewardLogic.RewardBreakdown, day: number): number
+-- 読み込み開始（プロフィールはまだない）
+function SessionDataService.beginLoading(player: Player)
+	local entry: Entry = { profile = nil, status = "Loading" }
+	entries[player] = entry
+	publish(player, entry)
+end
+
+-- 読み込み結果をつなぐ。Failed のときは profile = nil
+function SessionDataService.attach(player: Player, profile: ProfileLogic.Profile?, status: DataLogic.Status)
+	local entry: Entry = { profile = profile, status = status }
+	entries[player] = entry
+	publish(player, entry)
+end
+
+function SessionDataService.setStatus(player: Player, status: DataLogic.Status)
+	local entry = entries[player]
+	if entry then
+		entry.status = status
+		publish(player, entry)
+	end
+end
+
+function SessionDataService.status(player: Player): DataLogic.Status?
+	local entry = entries[player]
+	return if entry then entry.status else nil
+end
+
+-- 報酬・購入に使ってよいプロフィール（読み込み中・失敗中は nil）
+function SessionDataService.get(player: Player): ProfileLogic.Profile?
+	local entry = entries[player]
+	if entry and entry.profile and DataLogic.canUseProfile(entry.status) then
+		return entry.profile
+	end
+	return nil
+end
+
+-- DataService が保存するときに使う（状態の判定は DataService 側）
+function SessionDataService.getForSave(player: Player): ProfileLogic.Profile?
+	local entry = entries[player]
+	return if entry then entry.profile else nil
+end
+
+function SessionDataService.detach(player: Player)
+	entries[player] = nil
+end
+
+-- 報酬を加算して新しい残高を返す。プロフィールが使えないときは nil（付与しない）
+function SessionDataService.applyReward(player: Player, breakdown: RewardLogic.RewardBreakdown, day: number): number?
 	local profile = SessionDataService.get(player)
+	if not profile then
+		return nil
+	end
 	local balance = ProfileLogic.applyReward(profile, breakdown, day)
 	player:SetAttribute("Zenii", balance)
 	return balance
 end
 
-function SessionDataService.start()
-	for _, p in Players:GetPlayers() do
-		SessionDataService.get(p)
+-- 30分ブーストを延長して新しい期限を返す（2倍パスの判定は呼ぶ側。MonetizationService.tryApplyBoost）
+function SessionDataService.extendBoost(player: Player, now: number): number?
+	local profile = SessionDataService.get(player)
+	if not profile then
+		return nil
 	end
-	Players.PlayerAdded:Connect(function(player)
-		SessionDataService.get(player)
-	end)
-	Players.PlayerRemoving:Connect(function(player)
-		-- TODO(次の作業): ここで DataStore に保存してから消す
-		profiles[player] = nil
-	end)
+	local expires = MonetizationLogic.extendBoost(profile, now)
+	player:SetAttribute("BoostExpiresAt", expires)
+	return expires
 end
 
 return SessionDataService

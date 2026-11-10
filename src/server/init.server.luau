@@ -3,21 +3,24 @@
 
 local ArenaService = require(script.ArenaService)
 local CollisionGroups = require(script.CollisionGroups)
+local DataService = require(script.DataService)
 local GimmickService = require(script.GimmickService)
 local HitService = require(script.HitService)
 local ItemSpawnService = require(script.ItemSpawnService)
+local MonetizationService = require(script.MonetizationService)
 local RagdollService = require(script.RagdollService)
 local RemoteGuard = require(script.RemoteGuard)
 local RewardService = require(script.RewardService)
 local RoundService = require(script.RoundService)
 local ScoreService = require(script.ScoreService)
-local SessionDataService = require(script.SessionDataService)
 local ThrowService = require(script.ThrowService)
 
 ArenaService.start() -- 実行時フォルダとアリーナの寸法（ほかのサービスより先）
 CollisionGroups.start()
 RemoteGuard.start()
-SessionDataService.start()
+DataService.start() -- 読み込み・保存（SessionDataService につなぐ）
+MonetizationService.start() -- 2倍パスの所持確認・ブースト
+RewardService.setMultiplierProvider(MonetizationService.multiplierFlags)
 ScoreService.start()
 RagdollService.start()
 HitService.start()

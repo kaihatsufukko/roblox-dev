@@ -1,7 +1,7 @@
 --!strict
 -- プレイヤーの保存データの形と、報酬の加算（純Luau、Roblox API不使用）。
--- 今はセッション中（メモリ上）だけで使う。次の作業で DataStore に保存するときは、
--- このテーブルをそのまま UpdateAsync で保存できるように「数値・文字列・配列だけ」で作ってある。
+-- DataService がこのテーブルをそのまま UpdateAsync で保存する（「数値・文字列・配列だけ」で作る）。
+-- 項目を足したら Version を上げ、DataLogic.validateProfile / mergeDefaults も直す。
 
 local RewardLogic = require("./RewardLogic")
 
@@ -11,11 +11,13 @@ export type Profile = {
 	lastFirstWinDay: number, -- 初勝利ボーナスを最後に受け取った日（RewardLogic.dayKey）。未受け取りは -1
 	recentRewards: { number }, -- 直近の通常報酬（初勝利を除く、最大 RecentRewardsMax 件。ショップの「あと約Nラウンド」用）
 	roundsPlayed: number,
+	boostExpiresAt: number, -- 30分ZENIIブーストの有効期限（os.time の秒）。0 = なし（v2 で追加）
 }
 
 local ProfileLogic = {}
 
-ProfileLogic.Version = 1
+-- 1: 最初の形 / 2: boostExpiresAt を追加
+ProfileLogic.Version = 2
 ProfileLogic.RecentRewardsMax = 10
 
 function ProfileLogic.new(): Profile
@@ -25,6 +27,7 @@ function ProfileLogic.new(): Profile
 		lastFirstWinDay = -1,
 		recentRewards = {},
 		roundsPlayed = 0,
+		boostExpiresAt = 0,
 	}
 end
 

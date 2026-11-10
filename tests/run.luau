@@ -227,6 +227,7 @@ require("./spawn_spec")()
 require("./knockback_spec")()
 require("./config_spec")()
 require("./arena_spec")()
+require("./data_spec")()
 
 print("")
 print(`Results: {Harness.passed} passed, {Harness.failed} failed`)

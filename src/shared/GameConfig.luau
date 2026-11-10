@@ -228,6 +228,26 @@ GameConfig.Reward = {
 	DayLengthSeconds = 86400, -- 未決 §12 #12: 1日のリセットは UTC 0:00
 }
 
+-- §10.3 保存（DataService）。純粋な判定は DataLogic
+GameConfig.Data = {
+	StoreName = "PlayerData_v1", -- DataStore の名前
+	KeyPrefix = "player_", -- キー = KeyPrefix .. UserId
+	MaxAttempts = 5, -- 読み込み・書き込みの最大試行回数
+	RetryBaseDelay = 1, -- 1回目の失敗後の待ち（秒）。以後 2倍ずつ
+	RetryMaxDelay = 8, -- 待ちの上限（秒）
+	AutoSaveInterval = 120, -- 定期オートセーブ（秒）
+	SessionLockTimeout = 300, -- 他サーバーのロックがこの秒数更新されていなければ古いとみなして引き継ぐ
+	CloseTimeout = 25, -- BindToClose で全員の保存を待つ上限（Roblox の猶予は 30 秒）
+}
+
+-- economy-and-shop.md §3.4 ZENII 系の商品。実際の ID は公開時に作るので仮 ID（0 = 未作成）。
+-- 仮 ID の間は「所持なし」「売らない」扱い（MonetizationLogic.isRealId）。
+GameConfig.Monetization = {
+	DoublePassId = 0, -- ZENII 2倍パス（Game Pass 199 R$）。TODO: 公開時に本物の ID
+	BoostProductId = 0, -- 30分ZENIIブースト（Developer Product 25 R$）。TODO: 公開時に本物の ID
+	BoostDurationSeconds = 30 * 60, -- 1回の購入で延びる秒数（重ねると延長）
+}
+
 -- §4.1 方向の上下角（direction の y 成分の範囲 = sin(-30°)..sin(60°)）
 GameConfig.Throw = {
 	MinPitch = -0.5,

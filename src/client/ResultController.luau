@@ -104,7 +104,10 @@ local function show(payload: any)
 	highlightLabel.Text = table.concat(lines, "\n")
 
 	local r = payload.reward
-	if type(r) == "table" then
+	if type(r) == "table" and r.unavailable == true then
+		rewardLabel.Text = "データを読み込めていないため、報酬はありません。再接続してください"
+		totalLabel.Text = ""
+	elseif type(r) == "table" then
 		local parts = { `参加 +{r.participation}`, `順位 +{r.rank}`, `スコア +{r.score}` }
 		if (tonumber(r.firstWin) or 0) > 0 then
 			table.insert(parts, `初勝利 +{r.firstWin}`)

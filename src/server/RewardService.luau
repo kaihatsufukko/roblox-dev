@@ -1,7 +1,9 @@
 --!strict
 -- 結果発表時の順位付け・報酬計算・付与（docs/game-spec.md §3.5, §9）。
--- 計算は RankLogic / RewardLogic、付与は SessionDataService（メモリ上）。
+-- 計算は RankLogic / RewardLogic、付与は SessionDataService、保存は DataService。
 -- 退出したプレイヤーはランキングから消え、報酬なし。
+-- データの読み込み中・読み込み失敗のプレイヤーには付与しない（reward.unavailable = true）。
+-- ZENII 倍率（2倍パス・ブースト）は支給額だけ。順位（RankLogic）と点数には一切かけない。
 
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -13,6 +15,7 @@ local RankLogic = require(Shared:WaitForChild("RankLogic"))
 local RewardLogic = require(Shared:WaitForChild("RewardLogic"))
 
 local Remotes = require(script.Parent.Remotes)
+local DataService = require(script.Parent.DataService)
 local ScoreService = require(script.Parent.ScoreService)
 local SessionDataService = require(script.Parent.SessionDataService)
 
@@ -34,8 +37,7 @@ end
 
 export type MultiplierFlags = { hasDoublePass: boolean, boostActive: boolean }
 
--- ZENII 倍率の判定。今は常に「なし」。
--- TODO(次の作業): 2倍パスは UserOwnsGamePassAsync、ブーストはサーバー時刻で保存した期限で判定する。
+-- ZENII 倍率の判定。init.server.luau で MonetizationService.multiplierFlags に差し替える
 local multiplierProvider: (Player) -> MultiplierFlags = function()
 	return { hasDoublePass = false, boostActive = false }
 end
@@ -48,7 +50,7 @@ local function multiplierFlags(player: Player): MultiplierFlags
 	return { hasDoublePass = false, boostActive = false }
 end
 
--- 購入処理（ShopService など）から差し替える
+-- MonetizationService から差し替える
 function RewardService.setMultiplierProvider(provider: (Player) -> MultiplierFlags)
 	multiplierProvider = provider
 end
@@ -103,6 +105,11 @@ function RewardService.grant(summary: RoundSummary)
 	for _, e in ranked do
 		local p = byKey[e.key]
 		local profile = SessionDataService.get(p.player)
+		if not profile then
+			-- 読み込み中・失敗中: 付与しない（あとで本物のデータを上書きしないため）
+			rewards[p.player] = { unavailable = true, myRank = e.rank }
+			continue
+		end
 		local flags = multiplierFlags(p.player)
 		local breakdown = RewardLogic.compute({
 			participatedSeconds = summary.endedAt - p.joinedAt,
@@ -120,7 +127,8 @@ function RewardService.grant(summary: RoundSummary)
 			boostActive = flags.boostActive,
 			privateServer = isPrivateServer(),
 		})
-		local balance = SessionDataService.applyReward(p.player, breakdown, day)
+		local balance = SessionDataService.applyReward(p.player, breakdown, day) or profile.zenii
+		task.spawn(DataService.saveNow, p.player) -- §3 Results: 付与と保存
 		rewards[p.player] = {
 			participation = breakdown.participation,
 			rank = breakdown.rank,

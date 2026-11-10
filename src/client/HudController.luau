@@ -446,6 +446,18 @@ function HudController.start()
 	local fx = Shared:WaitForChild("GameFx") :: RemoteEvent
 	fx.OnClientEvent:Connect(onFx)
 
+	-- 保存データを読み込めなかった／途中で保存できなくなったら再接続を促す（§10.3）
+	local function checkData()
+		local status = player:GetAttribute("DataStatus")
+		if status == "Failed" then
+			showBig("データを読み込めませんでした\n再接続してください", C.Text, 6)
+		elseif status == "Lost" then
+			showBig("データを保存できなくなりました\n再接続してください", C.Text, 6)
+		end
+	end
+	player:GetAttributeChangedSignal("DataStatus"):Connect(checkData)
+	checkData()
+
 	RunService.RenderStepped:Connect(function()
 		updatePhase()
 		updateItem()
