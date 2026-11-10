@@ -3,14 +3,17 @@
 -- 強さ（チャージ時間）とアイテムはサーバーが決める。クライアント側のチャージ時刻は UI 表示用のみ。
 -- 照準（docs/game-spec.md §4.1）:
 --   PC（左クリック）       : マウスカーソルの位置へ、カメラから Raycast した点に向けて
---   スマホ（投げるボタン）・ゲームパッド（R2） : 画面中央の照準（レティクル）方向（ViewportPointToRay）
+--   スマホ（投げるボタン）・ゲームパッド（R2） : 照準（レティクル）方向（ViewportPointToRay）。
+--     照準は画面中央より少し上（AimScreenY）。中央だと標準カメラでは自分の頭に重なり、近くの床に向かって飛ぶため。
 --   スマホのボタンと R2 は ContextActionService の1つのアクション。マウスは UserInputService。
--- ウィンドウのフォーカスが外れたらチャージを解除する（WindowFocusReleased）。
+-- チャージの解除（投げない）: ウィンドウのフォーカスが外れた、キャラが死んだ、ラウンドのフェーズが変わった、
+--   MaxChargeTime + CHARGE_AUTO_CANCEL_EXTRA 秒押し続けた（ボタンを隠したときに離した入力が届かない場合の保険）。
 -- 上下角の制限はサーバーで行う（ここでは丸めない）。
 
 local ContextActionService = game:GetService("ContextActionService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 local UserInputService = game:GetService("UserInputService")
 local Workspace = game:GetService("Workspace")
 
@@ -22,6 +25,11 @@ local player = Players.LocalPlayer
 local ThrowController = {}
 
 local MAX_AIM_DISTANCE = 1000
+
+-- スマホ・ゲームパッドの照準の縦位置（画面の高さに対する割合。0.5 = 中央）。HudController のレティクルもこれを使う
+ThrowController.AimScreenY = 0.4
+-- この秒数（MaxChargeTime を超えた分）押し続けたらチャージを捨てる
+local CHARGE_AUTO_CANCEL_EXTRA = 5
 
 type Source = "Mouse" | "Gamepad" | "Button"
 
@@ -81,8 +89,9 @@ local function computeAimDirection(source: Source): Vector3?
 	if source == "Mouse" then
 		screenPos = UserInputService:GetMouseLocation()
 	else
-		-- 画面中央の照準（HUD のレティクルは IgnoreGuiInset=true の画面中央に置いてあるので一致する）
-		screenPos = camera.ViewportSize / 2
+		-- 照準（HUD のレティクルは IgnoreGuiInset=true で同じ割合の位置に置いてあるので一致する）
+		local vp = camera.ViewportSize
+		screenPos = Vector2.new(vp.X / 2, vp.Y * ThrowController.AimScreenY)
 	end
 	local dir = directionFromScreenPoint(screenPos, root)
 	if dir then
@@ -176,6 +185,30 @@ function ThrowController.start()
 
 	-- ウィンドウのフォーカスが外れたら離した入力が届かないので、チャージを解除する（投げない）
 	UserInputService.WindowFocusReleased:Connect(cancelCharge)
+
+	-- キャラが死んだら解除
+	local function onCharacter(character: Model)
+		cancelCharge()
+		local humanoid = character:WaitForChild("Humanoid", 10)
+		if humanoid and humanoid:IsA("Humanoid") then
+			humanoid.Died:Once(cancelCharge)
+		end
+	end
+	if player.Character then
+		task.spawn(onCharacter, player.Character)
+	end
+	player.CharacterAdded:Connect(onCharacter)
+
+	-- ラウンドのフェーズが変わったら解除（Results・Countdown で投げるボタンを隠すときも含む）
+	Shared:GetAttributeChangedSignal("RoundPhase"):Connect(cancelCharge)
+
+	-- 押しっぱなしのまま離した入力が届かなかったときの保険
+	RunService.Heartbeat:Connect(function()
+		local startedAt = chargeStartedAt
+		if startedAt and os.clock() - startedAt > ThrowConfig.MaxChargeTime + CHARGE_AUTO_CANCEL_EXTRA then
+			cancelCharge()
+		end
+	end)
 end
 
 return ThrowController

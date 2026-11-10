@@ -8,6 +8,10 @@
 -- 監査（§11）:
 --   ・キャラ（HumanoidRootPart）がアリーナの範囲内（ArenaService.canThrowFrom）でなければ無視
 --   ・キャラから出現位置までサーバーで Raycast し、壁・床（CanCollide の既存パーツ・地形）があれば拒否
+--   ・前回位置から歩ける距離を超えて動いていたら無視（MovementService。テレポート対策）
+--   ・出現位置までの壁チェックは、下向き以外は投げる物の半径ぶんの Spherecast
+--   ・アリーナ外・壁で止めたときは本人に GameFx { kind = "ThrowBlocked" } で知らせる（1秒に1回まで）
+--   ・Countdown 中のチャージは Playing 開始時に消す（clearCharges。GO の瞬間に満タンで投げられないように）
 --   ・Remote は RemoteGuard で 1人1秒10回まで。拒否は RemoteGuard がまとめて warn する
 --   ・MaxChargeTime を超えて押し続けた場合は満タンで投げる
 --   ・退出後に遅れて届いた Remote では state を作り直さない
@@ -31,6 +35,7 @@ local ArenaService = require(script.Parent.ArenaService)
 local CollisionGroups = require(script.Parent.CollisionGroups)
 local HitService = require(script.Parent.HitService)
 local ItemFactory = require(script.Parent.ItemFactory)
+local MovementService = require(script.Parent.MovementService)
 local RemoteGuard = require(script.Parent.RemoteGuard)
 local Remotes = require(script.Parent.Remotes)
 
@@ -38,6 +43,10 @@ local ThrowService = {}
 
 local states: { [Player]: ThrowLogic.ThrowState } = {}
 local projectilesFolder: Folder
+local fxRemote: RemoteEvent
+local lastBlockedNoticeAt: { [Player]: number } = {}
+
+local BLOCKED_NOTICE_INTERVAL = 1 -- 秒
 
 -- 投げてよいか（フェーズ・観戦・ラグドールなど）。RoundService が設定する。
 local throwGate: (Player) -> boolean = function()
@@ -105,10 +114,22 @@ local function reject(player: Player, reason: string)
 	RemoteGuard.reject(player, "ThrowRelease", reason)
 end
 
+-- 正しい操作なのに投げられなかった（アリーナ外・壁）ことを本人に知らせる（1秒に1回まで）
+local function noticeBlocked(player: Player, reason: string)
+	local now = os.clock()
+	local last = lastBlockedNoticeAt[player]
+	if last and now - last < BLOCKED_NOTICE_INTERVAL then
+		return
+	end
+	lastBlockedNoticeAt[player] = now
+	fxRemote:FireClient(player, { kind = "ThrowBlocked", reason = reason })
+end
+
 -- キャラの中心から出現位置までに壁・床があるか。
 -- キャラ・実行時フォルダ（投射物・アイテム・ギミック）は無視し、CanCollide のパーツと地形だけを見る。
--- 半径ぶんは伸ばさない（下向き -30° のビーチボールなどで平らな床に当たって誤って拒否するため）。
-local function isSpawnBlocked(from: Vector3, to: Vector3): boolean
+-- radius > 0 なら Spherecast（投げる物の半径ぶん。薄い柵にめり込んで出ないように）。
+-- 下向きの投げは radius = 0 で呼ぶ（-30° のビーチボールなどで平らな床に当たって誤って拒否するため）。
+local function isSpawnBlocked(from: Vector3, to: Vector3, radius: number): boolean
 	local delta = to - from
 	local length = delta.Magnitude
 	if length < 1e-3 then
@@ -125,7 +146,11 @@ local function isSpawnBlocked(from: Vector3, to: Vector3): boolean
 	params.FilterDescendantsInstances = ignore
 	params.RespectCanCollide = true
 	params.IgnoreWater = true
-	return Workspace:Raycast(from, delta, params) ~= nil
+	-- 中心のレイは常に見る（Spherecast は開始時点で球に重なっている壁を無視するため、壁に密着したときの抜け道になる）
+	if Workspace:Raycast(from, delta, params) ~= nil then
+		return true
+	end
+	return radius > 0 and Workspace:Spherecast(from, radius, delta, params) ~= nil
 end
 
 local function onChargeStart(player: Player)
@@ -168,6 +193,12 @@ local function onRelease(player: Player, direction: any)
 	-- キャラがアリーナの範囲内（水平・高さ）にいなければ無視
 	if not ArenaService.canThrowFrom(root.Position) then
 		reject(player, "out_of_arena")
+		noticeBlocked(player, "out_of_arena")
+		return
+	end
+	-- 前回位置から歩ける距離を超えて動いた直後（テレポート）は無視（本人には知らせない）
+	if not MovementService.verify(player) then
+		reject(player, "moved_too_far")
 		return
 	end
 
@@ -181,8 +212,10 @@ local function onRelease(player: Player, direction: any)
 
 	local origin = root.Position + dir * ThrowLogic.spawnOffset(item.id)
 	-- 壁の向こう・床の下に出さない
-	if isSpawnBlocked(root.Position, origin) then
+	local castRadius = if dir.Y >= 0 then item.size / 2 else 0
+	if isSpawnBlocked(root.Position, origin, castRadius) then
 		reject(player, "spawn_blocked")
+		noticeBlocked(player, "spawn_blocked")
 		return
 	end
 	-- 円柱は X 軸が長さ方向なので、lookAt だと軸が進行方向と直角になり床で前に転がる（§7.1）
@@ -257,6 +290,13 @@ function ThrowService.clearAllHeld()
 	end
 end
 
+-- 全員のチャージを消す（Playing 開始時。Countdown 中に押し始めた分で GO の瞬間に満タン投げをさせない）
+function ThrowService.clearCharges()
+	for _, state in states do
+		ThrowLogic.takeCharge(state)
+	end
+end
+
 function ThrowService.clearProjectiles()
 	projectilesFolder:ClearAllChildren()
 end
@@ -278,6 +318,7 @@ end
 function ThrowService.start()
 	-- 実行時フォルダは ArenaService が作る（編集時の Workspace には触れない）
 	projectilesFolder = ArenaService.getFolder("Projectiles")
+	fxRemote = Remotes.event("GameFx")
 
 	RemoteGuard.connect(Remotes.event("ThrowChargeStart"), GameConfig.RateLimits.ThrowChargeStart, function(player)
 		onChargeStart(player)
@@ -296,6 +337,7 @@ function ThrowService.start()
 	Players.PlayerAdded:Connect(onPlayer)
 	Players.PlayerRemoving:Connect(function(player)
 		states[player] = nil
+		lastBlockedNoticeAt[player] = nil
 	end)
 end
 

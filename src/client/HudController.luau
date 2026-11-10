@@ -48,6 +48,7 @@ local comboFill: Frame
 local chargeBg: Frame
 local chargeFill: Frame
 local bigLabel: TextLabel
+local dataNotice: TextLabel
 local feedFrame: Frame
 local itemPanel: Frame
 local itemLabel: TextLabel
@@ -173,6 +174,13 @@ local function onFx(payload: any)
 		local item = ThrowConfig.getItem(payload.itemId)
 		if item then
 			HudController.pushFeed(`{item.displayName} を拾った!`, C.Accent)
+		end
+	elseif type(payload) == "table" and payload.kind == "ThrowBlocked" then
+		-- サーバーが投げを止めた（1秒に1回まで届く）
+		if payload.reason == "out_of_arena" then
+			HudController.pushFeed("エリアの外では投げられません", C.Text)
+		elseif payload.reason == "spawn_blocked" then
+			HudController.pushFeed("壁が近すぎて投げられません", C.Text)
 		end
 	end
 end
@@ -393,6 +401,15 @@ local function build()
 	bigScale.Parent = bigLabel
 	bigLabel.Visible = false
 
+	-- 上中央（タイマーの下）: 保存データの注意。読み込み失敗・保存不可の間ずっと出す（折り返しあり）
+	dataNotice = UiUtil.label("DataNotice", gui, "", 24, UDim2.new(0.6, 0, 0, 0), UDim2.new(0.5, 0, 0, 90))
+	dataNotice.AnchorPoint = Vector2.new(0.5, 0)
+	dataNotice.AutomaticSize = Enum.AutomaticSize.Y
+	dataNotice.TextWrapped = true
+	dataNotice.TextColor3 = C.Accent
+	dataNotice.TextStrokeTransparency = 0.2
+	dataNotice.Visible = false
+
 	-- 左下: 通知フィード
 	feedFrame = Instance.new("Frame")
 	feedFrame.Name = "Feed"
@@ -415,13 +432,13 @@ local function build()
 	local _, cdFill = UiUtil.bar("Cooldown", itemPanel, UDim2.new(1, -16, 0, 10), UDim2.new(0, 8, 1, -18), C.Good)
 	cooldownFill = cdFill
 
-	-- 照準（画面のど真ん中。ThrowController の中央 Raycast と一致させるため IgnoreGuiInset）
+	-- 照準（画面中央より少し上。ThrowController の Raycast と一致させるため IgnoreGuiInset・同じ割合）
 	reticleGui = UiUtil.screenGui("Reticle", 4, true)
 	reticle = Instance.new("Frame")
 	reticle.Name = "Reticle"
 	reticle.Size = UDim2.fromOffset(16, 16)
 	reticle.AnchorPoint = Vector2.new(0.5, 0.5)
-	reticle.Position = UDim2.fromScale(0.5, 0.5)
+	reticle.Position = UDim2.fromScale(0.5, ThrowController.AimScreenY)
 	reticle.BackgroundTransparency = 1
 	reticle.Parent = reticleGui
 	for _, size in { UDim2.fromOffset(16, 2), UDim2.fromOffset(2, 16) } do
@@ -450,9 +467,14 @@ function HudController.start()
 	local function checkData()
 		local status = player:GetAttribute("DataStatus")
 		if status == "Failed" then
-			showBig("データを読み込めませんでした\n再接続してください", C.Text, 6)
+			-- ほかのサーバーのセッションロックが外れるのを待ちきれなかった場合も含む
+			dataNotice.Text = "データを読み込めませんでした。少し待ってから入り直してください"
+			dataNotice.Visible = true
 		elseif status == "Lost" then
-			showBig("データを保存できなくなりました\n再接続してください", C.Text, 6)
+			dataNotice.Text = "データを保存できなくなりました。少し待ってから入り直してください"
+			dataNotice.Visible = true
+		else
+			dataNotice.Visible = false
 		end
 	end
 	player:GetAttributeChangedSignal("DataStatus"):Connect(checkData)

@@ -105,7 +105,7 @@ local function show(payload: any)
 
 	local r = payload.reward
 	if type(r) == "table" and r.unavailable == true then
-		rewardLabel.Text = "データを読み込めていないため、報酬はありません。再接続してください"
+		rewardLabel.Text = "データを読み込めませんでした。少し待ってから入り直してください"
 		totalLabel.Text = ""
 	elseif type(r) == "table" then
 		local parts = { `参加 +{r.participation}`, `順位 +{r.rank}`, `スコア +{r.score}` }

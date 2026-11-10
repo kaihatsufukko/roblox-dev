@@ -154,6 +154,8 @@ end
 
 local function enterPlaying(now: number)
 	unlockAll()
+	-- Countdown 中に押し始めたチャージは無効（§3.1 投げる操作のロック。監査 2-6）
+	ThrowService.clearCharges()
 	-- Countdown 中に入った人も参加者にして出現位置へ（§3.3）
 	local late: { Player } = {}
 	for p in pendingJoin do

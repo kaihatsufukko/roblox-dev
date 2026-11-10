@@ -1,7 +1,7 @@
 --!strict
 -- アイテムの出現・拾う判定・消滅（docs/game-spec.md §4.4）。
 -- Playing 中だけ出す。拾うのはサーバーが HumanoidRootPart との距離を確認したときだけ
--- （クライアントの「拾った」通知は使わない）。
+-- （クライアントの「拾った」通知は使わない）。歩ける距離を超えて動いた直後は拾えない（MovementService）。
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 
@@ -12,6 +12,7 @@ local ThrowConfig = require(Shared:WaitForChild("ThrowConfig"))
 
 local ArenaService = require(script.Parent.ArenaService)
 local ItemFactory = require(script.Parent.ItemFactory)
+local MovementService = require(script.Parent.MovementService)
 local Remotes = require(script.Parent.Remotes)
 local ThrowService = require(script.Parent.ThrowService)
 
@@ -137,7 +138,8 @@ function ItemSpawnService.update(now: number, playerCount: number, lastSpurt: bo
 	-- 拾う（サーバーで距離を確認）
 	for index, it in items do
 		for player, rootPos in pickers do
-			if (rootPos - it.position).Magnitude <= cfg.PickupRadius then
+			-- 前回位置から歩ける距離を超えて動いた直後（テレポート）は拾えない
+			if (rootPos - it.position).Magnitude <= cfg.PickupRadius and MovementService.verify(player) then
 				if ThrowService.pickUp(player, it.itemId) then
 					removeAt(index)
 					fxRemote:FireClient(player, { kind = "Pickup", itemId = it.itemId })

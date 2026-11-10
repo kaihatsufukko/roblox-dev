@@ -260,6 +260,22 @@ GameConfig.RateLimits = {
 	ThrowRelease = 10,
 }
 
+-- §11 移動距離のチェック（テレポート対策。MovementLogic / MovementService）
+-- 前回の位置から WalkSpeed × 経過時間 × SpeedFactor + Slack より遠くへ水平に動いたら、FlagSeconds の間 投げ・拾いを無視
+GameConfig.Movement = {
+	MinWalkSpeed = 16, -- WalkSpeed がこれより小さくても（Countdown のロック直後など）この速さまでは許す
+	SpeedFactor = 1.25,
+	Slack = 6, -- 余裕（studs）。通信の揺れ・段差の押し出しなど
+	MaxElapsed = 1.0, -- 経過時間の上限（秒）。止まって待ってから瞬間移動しても、この秒数ぶんしか稼げない
+	StillThreshold = 0.1, -- これ未満の移動は「止まっている」（基準の位置・時刻を動かさない）
+	FlagSeconds = 2.0, -- 怪しい移動のあと、投げ・拾いを無視する秒数
+	-- 調べない時間（秒）
+	TeleportExempt = 1.0, -- サーバーのテレポート後
+	RagdollRecoverExempt = 1.5, -- ラグドール・落下が終わった後（ノックバックの惰性）
+	PadExempt = 1.5, -- 歩いてボヨンパッドで跳ねた後
+	SpawnExempt = 1.0, -- キャラ出現（リスポーン）後
+}
+
 -- 実行時に Workspace 直下へ作るフォルダ名（§1 前提）
 GameConfig.RuntimeFolders = {
 	Projectiles = "Projectiles",

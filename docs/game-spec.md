@@ -142,11 +142,13 @@
 - チャージ時間は **サーバーの時刻で計測**（`os.clock()`）。クライアントのゲージは見た目用で、点数や強さには使わない。
 - チャージ: 0〜`MaxChargeTime = 1.5秒` で power が `MinPower 0.2` → `MaxPower 1.0` に線形で増える。
   初速 = `baseSpeed` 〜 `maxSpeed` を power で線形補間。
-- 押しっぱなしが `MaxChargeTime + ChargeStaleGrace = 4.5秒` を超えたら古いチャージとして破棄（投げられない。押し直し）。
+- `MaxChargeTime` を超えて押し続けても破棄せず、**満タン扱いで投げる**（サーバー）。
+- クライアントは次のときチャージを捨てる（投げない）: ウィンドウのフォーカスが外れた、キャラが死んだ、ラウンドのフェーズが変わった、`MaxChargeTime + 5秒` 押し続けた（離した入力が届かなかったときの保険）。
+- サーバーは Playing に入るときに全員のチャージを消す（Countdown 中に押し始めて GO の瞬間に満タンで投げられないように）。
 - 照準:
   - PC: マウスカーソルの位置へ、カメラから Raycast した点に向けて投げる
-  - スマホ／ゲームパッド: 画面中央の照準（レティクル）方向
-  - 方向の上下角は **サーバーで -30°〜+60° に制限**（`direction.y` を -0.5〜0.866 に丸める。ThrowLogic に追加予定）
+  - スマホ／ゲームパッド: 照準（レティクル）方向。照準は **画面中央より少し上**（縦 40% の位置。`ThrowController.AimScreenY`）。中央だと標準カメラでは自分の頭に重なり、近くの床に向かって飛ぶため（要スマホ実機確認 §13 #5）
+  - 方向の上下角は **サーバーで -30°〜+60° に制限**（`ThrowLogic.clampPitch`。角度で制限して正規化し直す）
 
 ### 4.2 デバイス別操作
 
@@ -247,6 +249,7 @@
 | リスポーン後 | 出現保護 2.0秒 |
 | 落とした人のクレジット | 被弾から **6秒以内** に場外になった場合、最後に当てた人に場外ボーナス |
 | 自分で落ちた（6秒以内に誰にも当てられていない） | **-20点**（0点未満にはならない） |
+| ラウンド中に死んだ（Esc →「リセット」など） | 場外と同じ扱い。距離の計測中なら最後に見えた位置で距離点を確定してから、6秒以内に当てた人がいればその人に場外ボーナス（距離確定後なので差額。§6.2）、いなければ本人に -20（`Humanoid.Died`） |
 
 ### 5.5 アリーナの寸法（確定）
 
@@ -595,7 +598,8 @@ ThrowConfig.ItemOrder = { "Ball", "Bouncer", "BeachBall", "Barrel", "Crate" } ::
 | `ThrowConfig.luau` | 設定（既存） | 投げる物 ItemDef、チャージ、投射物の上限。§7.4 の Items を貼る |
 | `GameConfig.luau` | 設定（新規） | 下の表のテーブルをまとめる |
 | `ShopCatalog.luau` | 設定（新規） | ショップ商品（economy-and-shop.md） |
-| `ThrowLogic.luau` | 純関数（既存） | 追加予定: 方向の上下角制限、特殊アイテムの回数 |
+| `ThrowLogic.luau` | 純関数（既存） | 方向の上下角制限（`clampPitch`）、特殊アイテムの回数 |
+| `MovementLogic.luau` | 純関数 | 移動距離のチェック（テレポート対策。§11） |
 | `ScoreLogic.luau` | 純関数（新規） | 距離→段階点、命中点の式、同じ相手減衰、場外・自爆 |
 | `ComboLogic.luau` | 純関数（新規） | コンボ状態、`register(state, now, counts) -> count, multiplier`、窓切れ判定 |
 | `RewardLogic.luau` | 純関数（新規） | 参加・順位・スコア報酬、初勝利ボーナス |
@@ -643,7 +647,8 @@ ThrowConfig.ItemOrder = { "Ball", "Bouncer", "BeachBall", "Barrel", "Crate" } ::
 - **読み込みに失敗したプレイヤーのデータは保存しない**（空のデータで本物を上書きしないため）。失敗中は購入・報酬付与も止め、本人に再接続を促す。
 - 書き込みは `UpdateAsync`＋リトライ（間隔を伸ばしながら）。退出時と120秒ごとにも保存し、セッションロックを使う。
 - 購入は `ProcessReceipt` で、PurchaseId とデータを **保存が成功してから** `Enum.ProductPurchaseDecision.PurchaseGranted` を返す。保存に失敗したら `NotProcessedYet` を返す（Roblox が再試行する）。
-| `RemoteGuard.luau` | Remote ごとのレート制限と引数の型チェック |
+| `RemoteGuard.luau` | Remote ごとのレート制限（トークンバケット）と拒否ログのまとめ出し |
+| `MovementService.luau` | 移動距離のチェック（テレポート対策）。怪しい移動の直後は投げ・拾いを無視 |
 
 ### 10.4 src/client（StarterPlayerScripts/Client）
 
@@ -661,7 +666,7 @@ ThrowConfig.ItemOrder = { "Ball", "Bouncer", "BeachBall", "Barrel", "Crate" } ::
 | 名前 | 方向 | 引数 |
 |---|---|---|
 | `ThrowChargeStart`（既存） | C→S | なし |
-| `ThrowRelease`（既存） | C→S | `direction: Vector3` |
+| `ThrowRelease`（既存） | C→S | `direction: { x: number, y: number, z: number }`（サーバーは Vector3 も受け付ける） |
 | `ScoreEvent` | S→C | 種類、点、コンボ数、倍率、距離など（表示用） |
 | `RoundResults` | S→C | 順位表、各自の報酬内訳 |
 | `ShopPurchase` | C→S（RemoteFunction） | `itemId` |
@@ -690,11 +695,13 @@ ThrowConfig.ItemOrder = { "Ball", "Bouncer", "BeachBall", "Barrel", "Crate" } ::
 | 項目 | ルール |
 |---|---|
 | 投げる間隔 | クールダウンはサーバーの `ThrowState.cooldownUntil` だけで判定（既存） |
-| チャージ | サーバー時刻で計測。古いチャージは破棄。Release ごとにチャージを消費（既存） |
+| チャージ | サーバー時刻で計測。`MaxChargeTime` を超えたら満タン扱い。Release ごとにチャージを消費。Playing 開始時に全員のチャージを消す |
 | 方向 | クライアントから来るのは方向だけ。有限の数値か・長さが0でないか・上下角の範囲内かを確認（上下角は追加） |
 | 速度の上限 | 初速は `baseSpeed..maxSpeed` をサーバーで計算。クライアントの値は一切使わない（既存） |
 | 生成位置 | 投げ物の出現位置は **サーバーが決める**。HumanoidRootPart から計算（既存。`MaxThrowDistanceFromCharacter`）。クライアントの位置は使わない |
-| 投げる位置（テレポート対策） | 投げるとき、サーバーは投げた人のキャラが Arena の範囲内（`Center ± HalfSize`、水平）にいるか確かめ、**外なら投げを無視する** |
+| 投げる位置（テレポート対策） | 投げるとき、サーバーは投げた人のキャラが Arena の範囲内（`Center ± HalfSize`、水平）にいるか確かめ、**外なら投げを無視する**（本人には「エリアの外では投げられません」と表示。1秒に1回まで） |
+| 移動距離（テレポート対策） | サーバーが毎フレーム HumanoidRootPart の位置を見て、前回位置から歩ける水平距離（`WalkSpeed × 経過時間 × 1.25 + 6`。経過時間は最大1秒）を超えて動いたら、**2秒間 投げと拾いを無視**する。ラグドール中・落下中とその後1.5秒、サーバーのテレポート後1秒、歩きのボヨンパッド後1.5秒、出現後1秒は調べない（`MovementLogic` / `MovementService`、`GameConfig.Movement`） |
+| 出現位置の壁チェック | キャラの中心から出現位置まで Raycast。下向き以外の投げは、投げる物の半径で Spherecast も行う。壁で止めたら本人に「壁が近すぎて投げられません」 |
 | 同時投射物数・寿命 | `MaxProjectilesPerPlayer`, `ProjectileLifetime`（既存） |
 | 投げる物の種類・残り回数 | サーバーの `heldItemId / heldUses` だけ。クライアントから itemId を受け取らない |
 | フェーズ | Countdown・Results 中の投げるは拒否。フリープレイ中は投げられるが点数なし |

@@ -1,6 +1,7 @@
 --!strict
 -- Remote ごとのレート制限（docs/game-spec.md §11）と、拒否ログのまとめ出し。
--- 1秒の窓で回数を数え、上限を超えた呼び出しは黙って捨てる（例: ThrowRelease / ThrowChargeStart は 1人1秒10回まで）。
+-- トークンバケット（毎秒 N 回分たまり、最大 N 回分）で数え、足りない呼び出しは黙って捨てる
+-- （例: ThrowRelease / ThrowChargeStart は 1人1秒10回まで。1秒の区切りをまたいで2倍通ることはない）。
 -- 引数の型チェックは各ハンドラ側で行う（ここでは数だけ見る）。
 -- 拒否は 1件ずつ warn せず、ReportInterval 秒ごとに「プレイヤー・理由ごとの件数」を 1行にまとめて warn する。
 
@@ -10,7 +11,7 @@ local RemoteGuard = {}
 
 local ReportInterval = 10
 
-type Bucket = { windowStart: number, count: number }
+type Bucket = { tokens: number, updatedAt: number }
 
 local buckets: { [Player]: { [string]: Bucket } } = {}
 -- 拒否件数（"プレイヤー名 key:理由" -> 件数）。まとめ出しで空にする
@@ -29,15 +30,19 @@ function RemoteGuard.allow(player: Player, key: string, perSecond: number): bool
 		buckets[player] = byKey
 	end
 	local bucket = byKey[key]
-	if not bucket or now - bucket.windowStart >= 1 then
-		bucket = { windowStart = now, count = 0 }
+	if not bucket then
+		bucket = { tokens = perSecond, updatedAt = now }
 		byKey[key] = bucket
+	else
+		-- トークンバケット: 毎秒 perSecond 回分たまり、最大 perSecond 回分
+		bucket.tokens = math.min(perSecond, bucket.tokens + (now - bucket.updatedAt) * perSecond)
+		bucket.updatedAt = now
 	end
-	if bucket.count >= perSecond then
+	if bucket.tokens < 1 then
 		RemoteGuard.reject(player, key, "rate_limit")
 		return false
 	end
-	bucket.count += 1
+	bucket.tokens -= 1
 	return true
 end
 

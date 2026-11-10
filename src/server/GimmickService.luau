@@ -13,6 +13,7 @@ local GameConfig = require(Shared:WaitForChild("GameConfig"))
 
 local ArenaService = require(script.Parent.ArenaService)
 local ItemFactory = require(script.Parent.ItemFactory)
+local MovementService = require(script.Parent.MovementService)
 local RagdollService = require(script.Parent.RagdollService)
 local Remotes = require(script.Parent.Remotes)
 local ScoreService = require(script.Parent.ScoreService)
@@ -104,6 +105,8 @@ local function onPadTouched(pad: Pad, hit: BasePart)
 			return
 		end
 		pad.walkCooldown[player] = now + cfg.PointCooldown
+		-- 跳ねた直後は移動距離チェック（テレポート対策）から外す
+		MovementService.exempt(player, GameConfig.Movement.PadExempt)
 		-- 歩いているキャラはクライアント所有なので、本人のクライアントで速度を与える（点数なし）
 		fxRemote:FireClient(player, { kind = "WalkBounce", velocity = cfg.WalkLaunch, position = pad.top.Position })
 		fxRemote:FireAllClients({ kind = "PadFlash", position = pad.top.Position })

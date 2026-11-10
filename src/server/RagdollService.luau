@@ -18,6 +18,7 @@ local ArenaLogic = require(Shared:WaitForChild("ArenaLogic"))
 local GameConfig = require(Shared:WaitForChild("GameConfig"))
 
 local ArenaService = require(script.Parent.ArenaService)
+local MovementService = require(script.Parent.MovementService)
 local ScoreService = require(script.Parent.ScoreService)
 
 local RagdollService = {}
@@ -37,6 +38,7 @@ type Status = {
 	spectator: boolean,
 	measure: Measure?,
 	lastPos: Vector3?,
+	teleportGen: number, -- テレポート・リスポーンのたびに +1（場外後の遅れたテレポートが新しい位置を上書きしないため）
 	saved: { [BasePart]: boolean }, -- ラグドール前の CanCollide
 	ragdollObjects: { Instance },
 	disabledMotors: { Motor6D },
@@ -59,6 +61,7 @@ local function getStatus(player: Player): Status
 			spectator = false,
 			measure = nil,
 			lastPos = nil,
+			teleportGen = 0,
 			saved = {},
 			ragdollObjects = {},
 			disabledMotors = {},
@@ -280,6 +283,8 @@ function RagdollService.teleport(player: Player, cf: CFrame)
 	root.AssemblyAngularVelocity = Vector3.zero
 	local s = getStatus(player)
 	s.lastPos = root.Position
+	s.teleportGen += 1
+	MovementService.exempt(player)
 end
 
 function RagdollService.randomSpawnCFrame(): CFrame
@@ -309,6 +314,7 @@ local function onRingOut(player: Player, s: Status, now: number)
 		root.AssemblyLinearVelocity = Vector3.zero
 		root.Anchored = true
 	end
+	local gen = s.teleportGen
 	task.delay(GameConfig.Hit.RespawnDelay, function()
 		if root and root.Parent then
 			root.Anchored = false
@@ -320,13 +326,16 @@ local function onRingOut(player: Player, s: Status, now: number)
 		if not st then
 			return
 		end
-		RagdollService.teleport(player, RagdollService.randomSpawnCFrame())
+		-- その間に Countdown の出現位置やリスポーンで別の場所へ送られていたら、そちらを優先する（上書きしない）
+		if st.teleportGen == gen then
+			RagdollService.teleport(player, RagdollService.randomSpawnCFrame())
+			st.protectUntil = os.clock() + GameConfig.Hit.SpawnProtection
+		end
 		local _, _, newRoot = getParts(player)
 		if newRoot then
 			setOwner(newRoot, player)
 		end
 		st.falling = false
-		st.protectUntil = os.clock() + GameConfig.Hit.SpawnProtection
 	end)
 end
 
@@ -358,9 +367,38 @@ local function step()
 	end
 end
 
+-- キャラが死んだ（ラグドール中の Esc →「リセット」など。監査 2-2）:
+-- 計測中なら最後に見えた位置で距離点を確定し、そのうえで場外として扱う
+-- （6秒以内に当てた人がいればその人に場外点、いなければ本人の自爆 -20）。
+-- 落下中（場外処理済み）・観戦中は何もしない。ラウンド外・参加者以外は ScoreService 側で無視される。
+local function onDied(player: Player)
+	local s = statuses[player]
+	if not s or s.falling or s.spectator then
+		return
+	end
+	finishMeasure(player, s, nil)
+	s.falling = true -- 二重に場外にしない（CharacterAdded で戻る）
+	ScoreService.onRingOut(player, os.clock())
+end
+
+local function hookCharacter(player: Player, character: Model)
+	local humanoid = character:FindFirstChildOfClass("Humanoid") or character:WaitForChild("Humanoid", 10)
+	if not humanoid or not humanoid:IsA("Humanoid") then
+		return
+	end
+	humanoid.Died:Once(function()
+		-- キャラが入れ替わった後に遅れて届いた Died は無視
+		if player.Character == character then
+			onDied(player)
+		end
+	end)
+end
+
 function RagdollService.start()
+	MovementService.setIncapacitatedCheck(RagdollService.isIncapacitated)
+
 	local function onPlayer(player: Player)
-		player.CharacterAdded:Connect(function()
+		player.CharacterAdded:Connect(function(character)
 			-- リスポーン（死亡など）: 状態を戻して出現保護
 			local s = getStatus(player)
 			s.ragdolled = false
@@ -369,9 +407,14 @@ function RagdollService.start()
 			s.saved = {}
 			s.measure = nil
 			s.falling = false
+			s.teleportGen += 1
 			s.protectUntil = os.clock() + GameConfig.Hit.SpawnProtection
 			setAttr(player, "Ragdolled", false)
+			task.spawn(hookCharacter, player, character)
 		end)
+		if player.Character then
+			task.spawn(hookCharacter, player, player.Character)
+		end
 	end
 	for _, p in Players:GetPlayers() do
 		onPlayer(p)
