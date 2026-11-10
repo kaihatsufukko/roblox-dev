@@ -3,23 +3,12 @@
 -- Usage: lune run tests/run
 
 local process = require("@lune/process")
+local Harness = require("./harness")
 local MathUtil = require("../src/shared/MathUtil")
 local ThrowConfig = require("../src/shared/ThrowConfig")
 local ThrowLogic = require("../src/shared/ThrowLogic")
 
-local passed = 0
-local failed = 0
-
-local function check(name: string, condition: boolean, detail: string?)
-	if condition then
-		passed += 1
-		print(`  ✓ {name}`)
-	else
-		failed += 1
-		local extra = if detail then ` — {detail}` else ""
-		print(`  ✗ {name}{extra}`)
-	end
-end
+local check = Harness.check
 
 print("MathUtil")
 check("clamp mid", MathUtil.clamp(5, 0, 10) == 5)
@@ -137,7 +126,6 @@ do
 	check("takeCharge returns time", ThrowLogic.takeCharge(s) == 12)
 	check("takeCharge clears", s.chargeStartedAt == nil)
 	check("takeCharge empty -> nil", ThrowLogic.takeCharge(s) == nil)
-	check("chargeTimeout > MaxChargeTime", ThrowLogic.chargeTimeout() > ThrowConfig.MaxChargeTime)
 end
 
 print("ThrowLogic.validateRelease")
@@ -151,14 +139,17 @@ end
 
 check("valid release", reasonOf(nil, START, DIR) == "ok")
 check("instant release ok", reasonOf(nil, NOW, DIR) == "ok")
-check("release at timeout ok", reasonOf(nil, NOW - ThrowLogic.chargeTimeout(), DIR) == "ok")
+check("release at MaxChargeTime ok", reasonOf(nil, NOW - ThrowConfig.MaxChargeTime, DIR) == "ok")
 
 check("no start", reasonOf(nil, nil, DIR) == "no_charge")
 check("start in future", reasonOf(nil, NOW + 1, DIR) == "no_charge")
 check("start NaN", reasonOf(nil, NAN, DIR) == "no_charge")
 check("start -inf", reasonOf(nil, -INF, DIR) == "no_charge")
-check("stale start", reasonOf(nil, NOW - ThrowLogic.chargeTimeout() - 0.01, DIR) == "stale_charge")
-check("very old start", reasonOf(nil, 0, DIR, 1e6) == "stale_charge")
+-- MaxChargeTime を超えて押し続けても破棄せず、満タン扱いで投げる
+check("held 5s past max still ok", reasonOf(nil, NOW - ThrowConfig.MaxChargeTime - 5, DIR) == "ok")
+check("very long hold still ok", reasonOf(nil, 0, DIR, 1e6) == "ok")
+check("long hold -> full power", ThrowLogic.powerFromTimestamps(0, 1e6) == ThrowConfig.MaxPower)
+check("just past max -> full power", ThrowLogic.powerFromTimestamps(NOW - ThrowConfig.MaxChargeTime - 0.01, NOW) == ThrowConfig.MaxPower)
 
 check("dir zero vector", reasonOf(nil, START, { x = 0, y = 0, z = 0 }) == "bad_direction")
 check("dir tiny vector", reasonOf(nil, START, { x = 1e-9, y = 0, z = 0 }) == "bad_direction")
@@ -225,9 +216,21 @@ print("ThrowLogic.spawnOffset")
 check("spawn within max distance", ThrowLogic.spawnOffset("Ball") <= ThrowConfig.MaxThrowDistanceFromCharacter)
 check("spawn clears ball radius", ThrowLogic.spawnOffset("Ball") > ball.size / 2)
 
-print("")
-print(`Results: {passed} passed, {failed} failed`)
+-- ゲームプレイの純粋モジュール（docs/game-spec.md §10.6）
+require("./throw_extra_spec")()
+require("./score_spec")()
+require("./combo_spec")()
+require("./reward_spec")()
+require("./rank_spec")()
+require("./round_spec")()
+require("./spawn_spec")()
+require("./knockback_spec")()
+require("./config_spec")()
+require("./arena_spec")()
 
-if failed > 0 then
+print("")
+print(`Results: {Harness.passed} passed, {Harness.failed} failed`)
+
+if Harness.failed > 0 then
 	process.exit(1)
 end

@@ -1,0 +1,257 @@
+--!strict
+-- ゲーム全体の数値（docs/game-spec.md §10.2）。純Luau（Roblox API不使用）。
+-- サーバー・クライアントで同じ値を読む。クライアントは表示用にだけ使う。
+-- 値は spec の「初期値（要プレイテスト調整）」。「未決」と書いた項目は仮の値。
+
+local GameConfig = {}
+
+export type Phase = "Waiting" | "Intermission" | "Countdown" | "Playing" | "Results"
+
+-- §3 ラウンド進行
+GameConfig.Round = {
+	MinPlayers = 2, -- Studio で1人テストするときは 1 にする
+	MaxPlayers = 8, -- 未決 §12 #4（現在の案 8）
+	IntermissionTime = 12,
+	IntermissionFullTime = 5, -- MaxPlayers そろったら残りをこの秒数に短縮
+	CountdownTime = 3,
+	RoundTime = 75, -- 未決 §12 #3（60〜90 で調整）
+	ResultsTime = 8,
+	LastSpurtTime = 10,
+	LateJoinMinRemaining = 30, -- Playing の残りがこれ以上なら即参戦
+}
+
+-- §5.4 / §5.5 アリーナ（確定値。スクリプターが Studio で実測、プロデューサー承認）
+-- このプレイスに Workspace.Arena は無く、床は地形（平らな広場、X -540〜-265 / Z -100〜210）。
+-- 既定は下の確定値。Workspace に WorkspaceName のインスタンス（Model か BasePart）があるときだけ、
+-- その外形（GetBoundingBox）から中心・大きさ・床の高さを読む（読み取りのみ）。
+GameConfig.Arena = {
+	WorkspaceName = "Arena", -- 存在すれば使う（このプレイスには無い）
+	Center = { x = -363, y = 9.2, z = 73 }, -- 中央台 OB_BallPlatform_a の位置（台の上面 Y=12.0）
+	HalfSize = 70, -- 一辺 140 stud の正方形（Center ± 70、水平）
+	FloorY = 9.2,
+	KillYOffset = -30, -- KillY = FloorY + KillYOffset = -20.8
+	OutOfBoundsMargin = 40, -- 床の端（Center ± HalfSize）から水平に 40 stud 以上外で場外
+	-- 投げるときのキャラ（HumanoidRootPart）の高さの許容範囲（§11 投げる位置のチェック）
+	ThrowMinYBelowFloor = 5, -- FloorY − 5 より下では投げられない
+	ThrowMaxYAboveFloor = 40, -- FloorY + 40 より上では投げられない（ジャンプ・歩きボヨンは十分下）
+	-- 出現位置は「中心からの相対座標」を、アリーナの半分の大きさ（HalfSize）に対する割合（-1..1）で書く。
+	-- HalfSize=70 なら 0.7 = 49 stud。すべて Center ± HalfSize の内側（tests/config_spec で確認）。
+	-- プレイヤーの出現位置（Countdown のテレポート、場外後のリスポーン）
+	SpawnPoints = {
+		{ x = 0.7, z = 0 },
+		{ x = 0.5, z = 0.5 },
+		{ x = 0, z = 0.7 },
+		{ x = -0.5, z = 0.5 },
+		{ x = -0.7, z = 0 },
+		{ x = -0.5, z = -0.5 },
+		{ x = 0, z = -0.7 },
+		{ x = 0.5, z = -0.5 },
+	},
+	-- アイテムの出現ポイント（§4.4: 8か所）
+	ItemSpawnPoints = {
+		{ x = 0.3, z = 0 },
+		{ x = 0, z = 0.3 },
+		{ x = -0.3, z = 0 },
+		{ x = 0, z = -0.3 },
+		{ x = 0.6, z = 0.6 },
+		{ x = -0.6, z = 0.6 },
+		{ x = -0.6, z = -0.6 },
+		{ x = 0.6, z = -0.6 },
+	},
+	SpawnHeight = 3, -- 床面からこの高さに出す
+}
+
+-- §5 ふっとばし
+GameConfig.Hit = {
+	RagdollInvulnAfter = 1.0, -- 起き上がり後の無敵
+	SpawnProtection = 2.0, -- リスポーン・途中参加の出現保護（自分が投げたら解除）
+	DistanceMeasureTimeout = 3.0, -- 被弾からこの秒数で距離計測を打ち切る
+	RingOutCreditWindow = 6.0, -- 被弾からこの秒数以内の場外は当てた人のもの
+	RespawnDelay = 2.0, -- 場外からテレポートまで
+	MinKnockbackFactor = 0.3,
+}
+
+export type ItemRule = {
+	knockback: number, -- 水平 (studs/s)
+	upward: number, -- 上向き (studs/s)
+	ragdollTime: number, -- 秒
+	maxVictims: number, -- 1つの投射物で当てられる人数
+	usesPerPickup: number?, -- 拾ったときの回数（nil = 常備・無制限）
+	spawnWeight: number, -- 出現の重み（0 = 出現しない）
+	castShape: "Sphere" | "Block", -- 命中判定の形（§5.1）
+}
+
+-- §7.2（ItemDef 以外のパラメータ）
+GameConfig.ItemRules = {
+	Ball = {
+		knockback = 55,
+		upward = 30,
+		ragdollTime = 1.2,
+		maxVictims = 1,
+		usesPerPickup = nil,
+		spawnWeight = 0,
+		castShape = "Sphere",
+	},
+	Bouncer = {
+		knockback = 35,
+		upward = 25,
+		ragdollTime = 0.8,
+		maxVictims = 2,
+		usesPerPickup = 3,
+		spawnWeight = 30,
+		castShape = "Sphere",
+	},
+	BeachBall = {
+		knockback = 30,
+		upward = 45,
+		ragdollTime = 1.0,
+		maxVictims = 1,
+		usesPerPickup = 3,
+		spawnWeight = 30,
+		castShape = "Sphere",
+	},
+	Barrel = {
+		knockback = 60,
+		upward = 20,
+		ragdollTime = 1.4,
+		maxVictims = 3,
+		usesPerPickup = 2,
+		spawnWeight = 20,
+		castShape = "Block",
+	},
+	Crate = {
+		knockback = 90,
+		upward = 40,
+		ragdollTime = 1.8,
+		maxVictims = 1,
+		usesPerPickup = 2,
+		spawnWeight = 20,
+		castShape = "Block",
+	},
+} :: { [string]: ItemRule }
+
+-- §4.4 アイテムの出現
+GameConfig.ItemSpawn = {
+	PointCount = 8,
+	InitialCount = 3,
+	-- 人数 -> 通常間隔（途中は線形補間、0.5秒単位に丸め）
+	IntervalByPlayers = {
+		{ players = 2, interval = 8 },
+		{ players = 4, interval = 6 },
+		{ players = 8, interval = 4 },
+	},
+	IntervalRounding = 0.5,
+	LastSpurtFactor = 0.5,
+	MaxOnField = 5,
+	Lifetime = 20,
+	PickupRadius = 6,
+}
+
+-- §6 点数
+GameConfig.Score = {
+	Hit = 10,
+	-- 下限が大きい順。distance >= min なら points
+	DistanceTiers = {
+		{ min = 50, points = 50, label = "ホームラン!" },
+		{ min = 35, points = 35, label = "グレート!" },
+		{ min = 20, points = 20, label = "グッド!" },
+		{ min = 10, points = 10, label = "ナイス!" },
+	},
+	RingOut = 75,
+	SelfFall = -20,
+	SameTargetWindow = 10,
+	SameTargetFactors = { 1.0, 0.5, 0.25 }, -- 1回目, 2回目, 3回目以降
+	-- 2人戦だけ（§6.3 / §6.5 確定）: 窓 5秒、2回目以降 ×0.75（以後下げない）
+	TwoPlayerSameTargetWindow = 5,
+	TwoPlayerSameTargetFactors = { 1.0, 0.75 },
+	IdleTime = 20,
+	IdleMoveThreshold = 0.5, -- この距離 (studs) 以上動いたら「入力あり」とみなす（サーバー観測）
+}
+
+-- §6.3 コンボ
+GameConfig.Combo = {
+	Window = 3.0,
+	Multipliers = { 1.0, 1.2, 1.4, 1.7, 2.0 }, -- 5以上は最後の値
+	-- 2人戦だけ（確定 §12 #17）: 減衰したヒットもコンボに数え、倍率の上限は ×1.5（窓は 3.0秒のまま）
+	TwoPlayerCount = 2, -- 参加者がちょうどこの人数のときだけ 2人戦ルール
+	TwoPlayerMaxMultiplier = 1.5,
+}
+
+-- §8 ギミック
+GameConfig.Gimmick = {
+	BouncePad = {
+		Count = 4,
+		RadiusFraction = 0.5, -- アリーナ半径の 50% の位置に 90° ずつ
+		Diameter = 8,
+		Thickness = 1,
+		Launch = 120,
+		WalkLaunch = 60,
+		ProjectileBoost = 30, -- 投射物が当たったとき足す上向き速度
+		Points = 20,
+		PointCooldown = 3, -- 打ち上げのクールダウン（パッドごと）
+	},
+	Target = {
+		Enabled = true,
+		Points = 30,
+		FirstDelay = 5, -- Playing 開始からの秒数
+		Respawn = 8,
+		MinHeight = 8,
+		MaxHeight = 15,
+		AreaFraction = 0.7, -- アリーナ半径のこの割合の内側に出す
+		Diameter = 6,
+	},
+}
+
+-- §9 報酬（ZENII）
+GameConfig.Reward = {
+	Participation = 10,
+	ParticipationMin = 3,
+	ParticipationMinSeconds = 15,
+	-- 開始時の人数 -> 順位ごとの報酬（表にない順位は 0）
+	RankByPlayers = {
+		{ minPlayers = 2, maxPlayers = 2, rewards = { 8, 0 } },
+		{ minPlayers = 3, maxPlayers = 3, rewards = { 12, 6, 0 } },
+		{ minPlayers = 4, maxPlayers = 8, rewards = { 15, 10, 5 } },
+	},
+	ScoreDivisor = 20,
+	ScoreCap = 20,
+	DailyFirstWin = 30,
+	DailyFirstWinMinPlayers = 3,
+	-- ZENII 倍率（economy-and-shop.md §3.4）。ラウンド報酬の合計（初勝利を含む）に最後にかける。
+	-- 点数・順位・コンボには絶対にかけない。
+	DoublePassMultiplier = 2, -- ZENII 2倍パス（Game Pass）
+	BoostMultiplier = 1.5, -- 30分ZENIIブースト
+	MaxZeniiMultiplier = 2, -- 重ねても最大 ×2（大きい方を使う。足し算・掛け算はしない）
+	PrivateServerFactor = 0.5, -- プライベートサーバーは報酬半分・初勝利なし（ZENII 倍率はこの後にかける）
+	RankRewardMinHits = 3,
+	RankRewardMinGimmick = 2,
+	DayLengthSeconds = 86400, -- 未決 §12 #12: 1日のリセットは UTC 0:00
+}
+
+-- §4.1 方向の上下角（direction の y 成分の範囲 = sin(-30°)..sin(60°)）
+GameConfig.Throw = {
+	MinPitch = -0.5,
+	MaxPitch = 0.866,
+}
+
+-- §11 Remote ごとのレート制限（1秒あたりの回数。超えたら黙って捨てる）
+GameConfig.RateLimits = {
+	ThrowChargeStart = 10,
+	ThrowRelease = 10,
+}
+
+-- 実行時に Workspace 直下へ作るフォルダ名（§1 前提）
+GameConfig.RuntimeFolders = {
+	Projectiles = "Projectiles",
+	Items = "RuntimeItems",
+	Gimmicks = "RuntimeGimmicks",
+}
+
+function GameConfig.getItemRule(itemId: any): ItemRule?
+	if type(itemId) ~= "string" then
+		return nil
+	end
+	return GameConfig.ItemRules[itemId]
+end
+
+return GameConfig

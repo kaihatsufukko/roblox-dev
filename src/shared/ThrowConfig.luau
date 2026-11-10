@@ -21,9 +21,7 @@ export type ItemDef = {
 local ThrowConfig = {}
 
 -- 全体設定
-ThrowConfig.MaxChargeTime = 1.5 -- この秒数でフルパワー
--- ChargeStart から MaxChargeTime + この秒数を超えた Release は古いチャージとして拒否
-ThrowConfig.ChargeStaleGrace = 3
+ThrowConfig.MaxChargeTime = 1.5 -- この秒数でフルパワー。超えて押し続けても満タン扱いで投げる（破棄しない）
 ThrowConfig.MinPower = 0.2
 ThrowConfig.MaxPower = 1
 ThrowConfig.MaxProjectilesPerPlayer = 5 -- 同時に存在できる投射物数
@@ -46,10 +44,62 @@ ThrowConfig.Items = {
 		maxSpeed = 120,
 		cooldown = 0.5,
 	},
+	Bouncer = {
+		id = "Bouncer",
+		displayName = "はねっこ",
+		shape = "Ball",
+		size = 1.5,
+		density = 0.3,
+		elasticity = 0.95,
+		friction = 0.1,
+		color = "Lime green",
+		baseSpeed = 50,
+		maxSpeed = 130,
+		cooldown = 0.7,
+	},
+	BeachBall = {
+		id = "BeachBall",
+		displayName = "ビーチボール",
+		shape = "Ball",
+		size = 4,
+		density = 0.05,
+		elasticity = 0.7,
+		friction = 0.5,
+		color = "Bright yellow",
+		baseSpeed = 35,
+		maxSpeed = 75,
+		cooldown = 0.8,
+	},
+	Barrel = {
+		id = "Barrel",
+		displayName = "タル",
+		shape = "Cylinder",
+		size = 2.5,
+		density = 0.6,
+		elasticity = 0.2,
+		friction = 0.4,
+		color = "Bright orange",
+		baseSpeed = 35,
+		maxSpeed = 90,
+		cooldown = 1.1,
+	},
+	Crate = {
+		id = "Crate",
+		displayName = "木箱",
+		shape = "Block",
+		size = 3,
+		density = 1.0,
+		elasticity = 0.1,
+		friction = 0.8,
+		color = "Reddish brown",
+		baseSpeed = 30,
+		maxSpeed = 80,
+		cooldown = 1.4,
+	},
 } :: { [string]: ItemDef }
 
 -- UI やランダム選択用の並び順
-ThrowConfig.ItemOrder = { "Ball" } :: { string }
+ThrowConfig.ItemOrder = { "Ball", "Bouncer", "BeachBall", "Barrel", "Crate" } :: { string }
 
 function ThrowConfig.getItem(itemId: any): ItemDef?
 	if type(itemId) ~= "string" then

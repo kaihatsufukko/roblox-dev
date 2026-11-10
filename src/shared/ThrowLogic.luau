@@ -3,6 +3,7 @@
 -- クライアントから受け取るのは「狙った方向」だけ。強さ（チャージ時間）・アイテム・
 -- クールダウン・同時投射数はすべてサーバー側の ThrowState で決める。
 
+local GameConfig = require("./GameConfig")
 local MathUtil = require("./MathUtil")
 local ThrowConfig = require("./ThrowConfig")
 
@@ -13,7 +14,9 @@ export type ThrowState = {
 	cooldownUntil: number, -- この時刻までは投げられない
 	activeCount: number, -- 現在 Workspace にある自分の投射物数
 	chargeStartedAt: number?, -- ThrowChargeStart を受けたサーバー時刻（未チャージなら nil）
-	equippedItemId: string, -- サーバーが管理する装備中アイテム
+	equippedItemId: string, -- サーバーが管理する装備中アイテム（常備。特殊アイテムを使い切るとこれに戻る）
+	heldItemId: string?, -- 拾った特殊アイテム（§4.3: 1枠。持っている間はこちらが優先）
+	heldUses: number, -- 特殊アイテムの残り回数（投げるたびにサーバーで減らす）
 }
 
 local ThrowLogic = {}
@@ -35,7 +38,52 @@ function ThrowLogic.newState(): ThrowState
 		activeCount = 0,
 		chargeStartedAt = nil,
 		equippedItemId = ThrowConfig.DefaultItemId,
+		heldItemId = nil,
+		heldUses = 0,
 	}
+end
+
+-- 今投げる物（特殊アイテムを持っていればそれ、なければ常備の装備）
+function ThrowLogic.currentItemId(state: ThrowState): string
+	local held = state.heldItemId
+	if held ~= nil and state.heldUses > 0 then
+		return held
+	end
+	return state.equippedItemId
+end
+
+-- 特殊アイテムを拾う（サーバーからのみ呼ぶ）。今持っている物とは入れ替え（残り回数は捨てる）。
+-- 回数が決まっていない物（常備品）や未知の物は拾えない。
+function ThrowLogic.pickUpItem(state: ThrowState, itemId: any): boolean
+	local item = ThrowConfig.getItem(itemId)
+	local rule = GameConfig.getItemRule(itemId)
+	if not item or not rule then
+		return false
+	end
+	local uses = rule.usesPerPickup
+	if uses == nil or uses <= 0 then
+		return false
+	end
+	state.heldItemId = item.id
+	state.heldUses = uses
+	return true
+end
+
+-- 特殊アイテムを捨てる（ラウンドの区切りなど）
+function ThrowLogic.clearHeldItem(state: ThrowState)
+	state.heldItemId = nil
+	state.heldUses = 0
+end
+
+-- 投げた物が特殊アイテムなら回数を1減らす。0になったら常備品に戻す。
+function ThrowLogic.consumeHeldUse(state: ThrowState, thrownItemId: string)
+	if state.heldItemId == nil or state.heldItemId ~= thrownItemId then
+		return
+	end
+	state.heldUses = math.max(0, state.heldUses - 1)
+	if state.heldUses <= 0 then
+		ThrowLogic.clearHeldItem(state)
+	end
 end
 
 -- 装備変更（サーバーからのみ呼ぶ）。未知のアイテムなら変更せず false。
@@ -65,11 +113,6 @@ function ThrowLogic.powerFromTimestamps(startTime: number, releaseTime: number):
 		return ThrowConfig.MinPower
 	end
 	return ThrowLogic.powerFromCharge(releaseTime - startTime)
-end
-
--- Start からこれ以上経った Release は古いとみなす秒数
-function ThrowLogic.chargeTimeout(): number
-	return ThrowConfig.MaxChargeTime + ThrowConfig.ChargeStaleGrace
 end
 
 -- チャージ開始（ThrowChargeStart 受信時）。再送されたら最新時刻で上書き。
@@ -125,6 +168,22 @@ function ThrowLogic.isValidDirection(dir: any): boolean
 	return isFiniteNumber(m) and m >= MIN_DIRECTION_MAGNITUDE
 end
 
+-- 上下角の制限（§4.1）: 水平の向きはそのままで、y 成分を MinPitch..MaxPitch に丸めた単位ベクトルを返す。
+-- 真上・真下など水平成分がほぼ無い方向は向きが決められないので nil。
+function ThrowLogic.clampPitch(dir: any): Vec3?
+	if not ThrowLogic.isValidDirection(dir) then
+		return nil
+	end
+	local n = ThrowLogic.normalizeDirection(dir)
+	local h = math.sqrt(n.x * n.x + n.z * n.z)
+	if h < MIN_DIRECTION_MAGNITUDE then
+		return nil
+	end
+	local y = MathUtil.clamp(n.y, GameConfig.Throw.MinPitch, GameConfig.Throw.MaxPitch)
+	local scale = math.sqrt(1 - y * y) / h
+	return { x = n.x * scale, y = y, z = n.z * scale }
+end
+
 -- ThrowRelease の検証（state は変更しない）。
 -- chargeStartedAt は takeCharge で取り出した値（サーバー時刻）。direction だけがクライアント由来。
 -- 失敗時は理由文字列を返す（ログ・デバッグ用）。
@@ -141,15 +200,14 @@ function ThrowLogic.validateRelease(
 	if not isFiniteNumber(elapsed) or elapsed < 0 then
 		return false, "no_charge"
 	end
-	if elapsed > ThrowLogic.chargeTimeout() then
-		return false, "stale_charge"
-	end
+	-- MaxChargeTime を超えて押し続けた場合は満タン扱い（powerFromTimestamps が上限で止める）。破棄しない。
 
-	if not ThrowLogic.isValidDirection(direction) then
+	-- 上下角は clampPitch で丸める。丸められない（水平成分が無い）方向は拒否
+	if ThrowLogic.clampPitch(direction) == nil then
 		return false, "bad_direction"
 	end
 
-	if not ThrowConfig.getItem(state.equippedItemId) then
+	if not ThrowConfig.getItem(ThrowLogic.currentItemId(state)) then
 		return false, "unknown_item"
 	end
 

@@ -1,0 +1,149 @@
+--!strict
+-- 結果発表時の順位付け・報酬計算・付与（docs/game-spec.md §3.5, §9）。
+-- 計算は RankLogic / RewardLogic、付与は SessionDataService（メモリ上）。
+-- 退出したプレイヤーはランキングから消え、報酬なし。
+
+local Players = game:GetService("Players")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+
+local Shared = ReplicatedStorage:WaitForChild("Shared")
+local GameConfig = require(Shared:WaitForChild("GameConfig"))
+local ProfileLogic = require(Shared:WaitForChild("ProfileLogic"))
+local RankLogic = require(Shared:WaitForChild("RankLogic"))
+local RewardLogic = require(Shared:WaitForChild("RewardLogic"))
+
+local Remotes = require(script.Parent.Remotes)
+local ScoreService = require(script.Parent.ScoreService)
+local SessionDataService = require(script.Parent.SessionDataService)
+
+local RewardService = {}
+
+local resultsRemote: RemoteEvent
+
+export type RoundSummary = {
+	voided: boolean,
+	startPlayers: number,
+	endedAt: number,
+	participants: { [Player]: ScoreService.Participant },
+}
+
+-- プライベートサーバー（VIP サーバー）か。予約サーバー（PrivateServerOwnerId = 0）は対象外。
+local function isPrivateServer(): boolean
+	return game.PrivateServerId ~= "" and game.PrivateServerOwnerId ~= 0
+end
+
+export type MultiplierFlags = { hasDoublePass: boolean, boostActive: boolean }
+
+-- ZENII 倍率の判定。今は常に「なし」。
+-- TODO(次の作業): 2倍パスは UserOwnsGamePassAsync、ブーストはサーバー時刻で保存した期限で判定する。
+local multiplierProvider: (Player) -> MultiplierFlags = function()
+	return { hasDoublePass = false, boostActive = false }
+end
+
+local function multiplierFlags(player: Player): MultiplierFlags
+	local ok, flags = pcall(multiplierProvider, player)
+	if ok and type(flags) == "table" then
+		return flags
+	end
+	return { hasDoublePass = false, boostActive = false }
+end
+
+-- 購入処理（ShopService など）から差し替える
+function RewardService.setMultiplierProvider(provider: (Player) -> MultiplierFlags)
+	multiplierProvider = provider
+end
+
+function RewardService.start()
+	resultsRemote = Remotes.event("RoundResults")
+end
+
+-- 順位・報酬を計算して付与し、全員に RoundResults を送る
+function RewardService.grant(summary: RoundSummary)
+	local byKey: { [string]: ScoreService.Participant } = {}
+	local inputs: { RankLogic.RankInput } = {}
+	for player, p in summary.participants do
+		if player.Parent == Players then
+			local key = tostring(player.UserId)
+			byKey[key] = p
+			table.insert(inputs, {
+				key = key,
+				score = p.stats.score,
+				ringOuts = p.stats.ringOuts,
+				hits = p.stats.hits,
+			})
+		end
+	end
+	local ranked = RankLogic.rank(inputs)
+
+	-- 順位表とハイライト
+	local entries = {}
+	local longest: { name: string, distance: number }? = nil
+	local maxCombo: { name: string, count: number }? = nil
+	for _, e in ranked do
+		local p = byKey[e.key]
+		local name = p.player.DisplayName
+		table.insert(entries, {
+			userId = p.player.UserId,
+			name = name,
+			rank = e.rank,
+			score = e.score,
+			ringOuts = e.ringOuts,
+			hits = e.hits,
+		})
+		if p.stats.longestDistance > 0 and (longest == nil or p.stats.longestDistance > longest.distance) then
+			longest = { name = name, distance = math.floor(p.stats.longestDistance + 0.5) }
+		end
+		if p.stats.combo.maxCount >= 2 and (maxCombo == nil or p.stats.combo.maxCount > maxCombo.count) then
+			maxCombo = { name = name, count = p.stats.combo.maxCount }
+		end
+	end
+
+	local day = RewardLogic.dayKey(os.time())
+	local rewards: { [Player]: { [string]: any } } = {}
+	for _, e in ranked do
+		local p = byKey[e.key]
+		local profile = SessionDataService.get(p.player)
+		local flags = multiplierFlags(p.player)
+		local breakdown = RewardLogic.compute({
+			participatedSeconds = summary.endedAt - p.joinedAt,
+			roundSeconds = GameConfig.Round.RoundTime,
+			wasIdle = p.wasIdle,
+			voided = summary.voided,
+			rank = e.rank,
+			startPlayers = summary.startPlayers,
+			score = e.score,
+			validHits = p.stats.hits,
+			gimmickScores = p.stats.gimmickScores,
+			firstWinAvailable = ProfileLogic.isFirstWinAvailable(profile, day),
+			-- ZENII 倍率は支給額だけにかかる（順位・点数は上で決定済み）
+			hasDoublePass = flags.hasDoublePass,
+			boostActive = flags.boostActive,
+			privateServer = isPrivateServer(),
+		})
+		local balance = SessionDataService.applyReward(p.player, breakdown, day)
+		rewards[p.player] = {
+			participation = breakdown.participation,
+			rank = breakdown.rank,
+			score = breakdown.score,
+			firstWin = breakdown.firstWin,
+			base = breakdown.base,
+			multiplier = breakdown.multiplier,
+			privateServer = breakdown.privateFactor < 1,
+			total = breakdown.total,
+			balance = balance,
+			myRank = e.rank,
+		}
+	end
+
+	for _, player in Players:GetPlayers() do
+		resultsRemote:FireClient(player, {
+			voided = summary.voided,
+			entries = entries,
+			longest = longest,
+			maxCombo = maxCombo,
+			reward = rewards[player], -- 参加していない人は nil
+		})
+	end
+end
+
+return RewardService

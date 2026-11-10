@@ -1,6 +1,28 @@
 --!strict
--- サーバーのエントリポイント
+-- サーバーのエントリポイント。依存の少ない順に start() を呼ぶ。
 
+local ArenaService = require(script.ArenaService)
+local CollisionGroups = require(script.CollisionGroups)
+local GimmickService = require(script.GimmickService)
+local HitService = require(script.HitService)
+local ItemSpawnService = require(script.ItemSpawnService)
+local RagdollService = require(script.RagdollService)
+local RemoteGuard = require(script.RemoteGuard)
+local RewardService = require(script.RewardService)
+local RoundService = require(script.RoundService)
+local ScoreService = require(script.ScoreService)
+local SessionDataService = require(script.SessionDataService)
 local ThrowService = require(script.ThrowService)
 
+ArenaService.start() -- 実行時フォルダとアリーナの寸法（ほかのサービスより先）
+CollisionGroups.start()
+RemoteGuard.start()
+SessionDataService.start()
+ScoreService.start()
+RagdollService.start()
+HitService.start()
 ThrowService.start()
+ItemSpawnService.start()
+GimmickService.start()
+RewardService.start()
+RoundService.start() -- 最後（ほかのサービスのフックを設定する）
