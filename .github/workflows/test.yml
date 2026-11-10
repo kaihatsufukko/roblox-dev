@@ -1,0 +1,21 @@
+name: Test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  lune-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rokit
+        uses: CompeyDev/setup-rokit@v1
+        with:
+          path: .
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Run Lune tests
+        run: lune run tests/run
