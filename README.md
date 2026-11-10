@@ -65,3 +65,9 @@ lune run tests/run
 
 - `src/shared` 配下は Lune からも require できるよう、Roblox 専用 API を使わないコードにしてください。
 - StyLua / Selene も `rokit.toml` に含めています（任意）。
+
+## Mac mini との同期
+
+- クラウドで `main` に push すると、Mac mini が約20秒ごとに自動で取り込みます（`~/roblox-dev`）。
+- Mac mini では `rojo serve` が常時起動しています（`localhost:34872`）。Studio の Rojo プラグインで Connect すると反映されます。
+- Rojo が管理するのはスクリプト（ReplicatedStorage/Shared、ServerScriptService/Server、StarterPlayerScripts/Client）だけです。Workspace のパーツ（MCP で作ったものなど）は上書きしません。
