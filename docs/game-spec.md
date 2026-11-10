@@ -64,7 +64,7 @@
 - トレード、ガチャ（ランダム有料アイテムは今後も作らない方針）
 - フレンド招待報酬
 - 観戦カメラの作り込み、リプレイ
-- Robux 商品のうち、MVP後に検討（保留）のものは仕組みの下準備にとどめる。MVPで売るのは承認済みの2つ（ネオンスキンセット 199 R$、単品限定スキン 75 R$。どちらも Game Pass で、単品限定スキンはスキンごとに1つ）だけ（economy-and-shop.md §3）。ZENII 2倍パス（199 R$）・30分ブースト（25 R$）・ZENIIパック小/中は確定（オーナー承認済み 2026-11-10）。ZENIIパック大だけは価格を確認中のため実装しない（economy-and-shop.md §3.4）
+- Robux 商品のうち、MVP後に検討（保留）のものは仕組みの下準備にとどめる。MVPで売るのは承認済みの2つ（ネオンスキンセット 199 R$、単品限定スキン 75 R$。どちらも Game Pass で、単品限定スキンはスキンごとに1つ）だけ（economy-and-shop.md §3）。ZENII 2倍パス（199 R$）・30分ブースト（25 R$）・ZENIIパック小/中/大は確定（オーナー承認済み 2026-11-10。大は 299 R$。economy-and-shop.md §3.4）
 
 ### 2.3 スケジュール目安
 
@@ -242,11 +242,36 @@
 
 | 項目 | 値 |
 |---|---|
-| 場外の判定 | HumanoidRootPart の Y が `Arena.KillY`（アリーナ床面 − 30 studs。§12 未決）を下回る、または Arena の範囲外へ水平に 40 studs 以上出た |
+| 場外の判定 | HumanoidRootPart の Y が `Arena.KillY`（= `FloorY − 30` = **-20.8**。§10.2）を下回る、または `Arena.Center` から水平に 40 studs 以上外へ出た（「Center から水平 40 stud 以上外」の既存ルールのまま。測定値は §5.5） |
 | 落下後 | 2.0秒後にランダムな出現ポイントへテレポート（速度リセット）。LoadCharacter はしない（速いので） |
 | リスポーン後 | 出現保護 2.0秒 |
 | 落とした人のクレジット | 被弾から **6秒以内** に場外になった場合、最後に当てた人に場外ボーナス |
 | 自分で落ちた（6秒以内に誰にも当てられていない） | **-20点**（0点未満にはならない） |
+
+### 5.5 アリーナの寸法（確定）
+
+スクリプターが Studio で実測し、プロデューサーが承認した値。既存パーツは読み取りのみで、変更しない。
+
+| 項目 | 値 |
+|---|---|
+| 床 | 地形で平らな広場。高さ **Y = 9.2** |
+| 広場の範囲 | X **-540〜-265**、Z **-100〜210** |
+| `Arena.Center` | **(-363, 9.2, 73)**。中央台 `OB_BallPlatform_a` の位置（台の上面は Y = 12.0） |
+| `Arena.HalfSize` | **70**（一辺 140 stud の正方形。Center ± 70、水平） |
+| `Arena.FloorY` | **9.2** |
+| `Arena.KillY` | `FloorY − 30` = **-20.8** |
+| 場外（横） | `Center` から水平に **40 stud 以上外**（§5.4 の既存ルール） |
+
+```lua
+GameConfig.Arena = {
+	Center = Vector3.new(-363, 9.2, 73), -- 中央台 OB_BallPlatform_a の位置（台の上面 Y=12.0）
+	HalfSize = 70, -- 一辺 140 stud
+	FloorY = 9.2,
+	KillYOffset = -30, -- KillY = FloorY + KillYOffset = -20.8
+	OutOfBoundsMargin = 40, -- Center から水平 40 stud 以上外で場外
+	-- SpawnPoints / ItemSpawnPoints は Center からの相対座標（別途定義）
+}
+```
 
 ---
 
@@ -288,6 +313,11 @@
 |---|---|---|---|---|---|
 | 倍率 | ×1.0 | ×1.2 | ×1.4 | ×1.7 | ×2.0 |
 
+- **2人戦の特例（確定）:** 参加者が **2人** のときだけ、次のとおり変える。3人以上は上の表のまま。
+  - 同じ相手への減衰の時間窓は **5秒**（§6.5）。
+  - 2回目以降の減衰倍率は **×0.75**（3回目以降も下げない）。
+  - 減衰したヒットも **コンボ数に数える**（2人戦ではコンボを増やす。リセットもしない）。
+  - コンボ倍率の上限は **×1.5**（×1.0 / ×1.2 / ×1.4 / ×1.5 / ×1.5）。
 - 倍率は **命中した瞬間（ギミックは反応した瞬間）の倍率で固定** し、その命中から後で決まる距離点・場外ボーナスにも同じ倍率を使う。
 - 自分で落下した -20 には倍率をかけない。
 
@@ -306,7 +336,7 @@
 
 | 対策 | 内容 |
 |---|---|
-| 同じ相手の連続狙い | 同じ投げ手が同じ相手に当てた回数を **10秒** の窓で数える。1回目 ×1.0、2回目 ×0.5、3回目以降 ×0.25。減衰した命中はコンボを増やさない（リセットもしない）。最後にその相手に当ててから10秒で回数リセット |
+| 同じ相手の連続狙い | 同じ投げ手が同じ相手に当てた回数を **10秒** の窓で数える。1回目 ×1.0、2回目 ×0.5、3回目以降 ×0.25。減衰した命中はコンボを増やさない（リセットもしない）。最後にその相手に当ててから10秒で回数リセット。**2人戦だけ**: 窓は5秒、2回目以降は ×0.75（以後下げない）、減衰した命中もコンボ数に数える（§6.3） |
 | 無敵時間 | ラグドール中＋起き上がり後1.0秒は当たらない（§5.3）ので同じ相手への連打はできない |
 | 自爆 | 自分の投げた物は自分に当たらない。自分で落ちたら -20 |
 | 放置プレイヤー | **20秒以上** 入力（移動・ジャンプ・投げる）が無いプレイヤーは「放置」扱い。放置中の人に当てても点は0（ノックバックはする）。放置した本人はそのラウンドの参加報酬なし |
@@ -577,12 +607,12 @@ ThrowConfig.ItemOrder = { "Ball", "Bouncer", "BeachBall", "Barrel", "Crate" } ::
 | テーブル | 主な値 |
 |---|---|
 | `GameConfig.Round` | `MinPlayers=2, MaxPlayers=8, IntermissionTime=12, IntermissionFullTime=5, CountdownTime=3, RoundTime=75, ResultsTime=8, LastSpurtTime=10, LateJoinMinRemaining=30` |
-| `GameConfig.Arena` | `Center, Radius（または Size）, KillYOffset=-30, OutOfBoundsMargin=40, SpawnPoints（相対座標）, ItemSpawnPoints（相対座標）` |
+| `GameConfig.Arena` | `Center=Vector3.new(-363, 9.2, 73), HalfSize=70, FloorY=9.2, KillYOffset=-30（KillY=-20.8）, OutOfBoundsMargin=40, SpawnPoints（相対座標）, ItemSpawnPoints（相対座標）`。確定値と貼れるブロックは §5.5 |
 | `GameConfig.Hit` | `RagdollInvulnAfter=1.0, SpawnProtection=2.0, DistanceMeasureTimeout=3.0, RingOutCreditWindow=6.0, RespawnDelay=2.0, MinKnockbackFactor=0.3` |
 | `GameConfig.ItemRules` | §7.2 の表（`knockback, upward, ragdollTime, maxVictims, usesPerPickup, spawnWeight`） |
 | `GameConfig.ItemSpawn` | `PointCount=8, InitialCount=3, IntervalByPlayers={2=8,4=6,8=4}, LastSpurtFactor=0.5, MaxOnField=5, Lifetime=20, PickupRadius=6` |
 | `GameConfig.Score` | `Hit=10, DistanceTiers={{50,50},{35,35},{20,20},{10,10}}, RingOut=75, SelfFall=-20, SameTargetWindow=10, SameTargetFactors={1.0,0.5,0.25}, IdleTime=20` |
-| `GameConfig.Combo` | `Window=3.0, Multipliers={1.0,1.2,1.4,1.7,2.0}` |
+| `GameConfig.Combo` | `Window=3.0, Multipliers={1.0,1.2,1.4,1.7,2.0}, TwoPlayer={SameTargetWindow=5, SameTargetFactor=0.75, DecayedHitsCount=true, MaxMultiplier=1.5}`（2人戦の特例。§6.3） |
 | `GameConfig.Gimmick` | `BouncePad={Count=4, Launch=120, WalkLaunch=60, Points=20, PointCooldown=3}, Target={Points=30, Respawn=8, MinHeight=8, MaxHeight=15}` |
 | `GameConfig.Reward` | `Participation=10, ParticipationMin=3, ParticipationMinSeconds=15, RankByPlayers={...}, ScoreDivisor=20, ScoreCap=20, DailyFirstWin=30, DailyFirstWinMinPlayers=3, RankRewardMinHits=3, RankRewardMinGimmick=2` |
 | `GameConfig.Throw` | `MinPitch=-0.5, MaxPitch=0.866`（方向の y 成分の範囲） |
@@ -643,7 +673,7 @@ ThrowConfig.ItemOrder = { "Ball", "Bouncer", "BeachBall", "Barrel", "Crate" } ::
 | テスト | 確認すること |
 |---|---|
 | ScoreLogic | 距離の境界（9.99/10/19.99/20/34.99/35/49.99/50）、場外と距離の排他、距離確定後の場外は差額のみ、自爆で0未満にならない、同じ相手減衰 1.0/0.5/0.25 と10秒リセット、ボヨンパッドは1命中1回かつ減衰を適用 |
-| ComboLogic | 3.0秒ちょうど・超えたときの扱い、倍率の上限 ×2.0、減衰した命中が増やさず消さない |
+| ComboLogic | 3.0秒ちょうど・超えたときの扱い、倍率の上限 ×2.0、減衰した命中が増やさず消さない。2人戦: 窓5秒、2回目以降 ×0.75（3回目も下げない）、減衰ヒットもコンボ数に数える、上限 ×1.5。3人以上は従来どおり |
 | RewardLogic | 人数別の順位報酬、スコア上限20、途中参加の比例、15秒未満・放置で0、最低3、初勝利1日1回、活動条件（有効命中3 / ギミック2）を満たさないと同点でも順位報酬・初勝利なし |
 | RankLogic | 同点 → 場外数 → 命中数 → 同順位と順位の飛ばし |
 | RoundLogic | 人数不足で Waiting に戻る、8人で短縮、残り30秒の途中参加の境界 |
@@ -660,7 +690,8 @@ ThrowConfig.ItemOrder = { "Ball", "Bouncer", "BeachBall", "Barrel", "Crate" } ::
 | チャージ | サーバー時刻で計測。古いチャージは破棄。Release ごとにチャージを消費（既存） |
 | 方向 | クライアントから来るのは方向だけ。有限の数値か・長さが0でないか・上下角の範囲内かを確認（上下角は追加） |
 | 速度の上限 | 初速は `baseSpeed..maxSpeed` をサーバーで計算。クライアントの値は一切使わない（既存） |
-| 生成位置 | サーバーが HumanoidRootPart から計算（既存。`MaxThrowDistanceFromCharacter`） |
+| 生成位置 | 投げ物の出現位置は **サーバーが決める**。HumanoidRootPart から計算（既存。`MaxThrowDistanceFromCharacter`）。クライアントの位置は使わない |
+| 投げる位置（テレポート対策） | 投げるとき、サーバーは投げた人のキャラが Arena の範囲内（`Center ± HalfSize`、水平）にいるか確かめ、**外なら投げを無視する** |
 | 同時投射物数・寿命 | `MaxProjectilesPerPlayer`, `ProjectileLifetime`（既存） |
 | 投げる物の種類・残り回数 | サーバーの `heldItemId / heldUses` だけ。クライアントから itemId を受け取らない |
 | フェーズ | Countdown・Results 中の投げるは拒否。フリープレイ中は投げられるが点数なし |
@@ -680,8 +711,8 @@ ThrowConfig.ItemOrder = { "Ball", "Bouncer", "BeachBall", "Barrel", "Crate" } ::
 
 | # | 項目 | 現在の案 | 決める人 |
 |---|---|---|---|
-| 1 | 既存アリーナの名前・中心・大きさ・床の高さ（読み取り専用で参照する方法） | Config に手入力、または名前で探して寸法だけ読む | オーナー |
-| 2 | `KillY`（場外の高さ）と範囲外の判定距離 | 床 −30 / 水平 40 studs | オーナー＋テスト |
+| 1 | 既存アリーナの名前・中心・大きさ・床の高さ（読み取り専用で参照する方法） | **決定済み**（スクリプターが実測、プロデューサー承認）: Config に手入力。`Center=(-363, 9.2, 73)`、`HalfSize=70`、`FloorY=9.2`（§5.5） | 決定済み |
+| 2 | `KillY`（場外の高さ）と範囲外の判定距離 | **決定済み**: `KillY = FloorY − 30 = -20.8`、横は Center から水平 40 studs 以上外（§5.5） | 決定済み |
 | 3 | ラウンド時間 | 75秒（60〜90） | テスト後 |
 | 4 | 最大人数 | 8人 | オーナー |
 | 5 | スマホの照準アシスト | なし | テスト後 |
@@ -696,9 +727,9 @@ ThrowConfig.ItemOrder = { "Ball", "Bouncer", "BeachBall", "Barrel", "Crate" } ::
 | 14 | 効果音・BGM（自作／Roblox の使用可能な音源） | 未定 | オーナー |
 | 15 | 正式タイトル | **決定済み（オーナー決定 2026-11-10）**: 『ワイワイワイルド』（ゲームメーカー名『ナンダイバヨメ』） | 決定済み |
 | 16 | 残り10秒のラストスパートで点数倍率を付けるか | 付けない（出現間隔だけ短縮） | テスト後 |
-| 17 | 2人戦のコンボ（同じ相手の2回目が減衰でコンボ対象外になり、まとの再出現8秒は窓3秒を超える） | 得点減衰は維持し、同じ相手でも3秒に1回までコンボ加算する案をテスト後に検討 | テスト後 |
+| 17 | 2人戦のコンボ（同じ相手の2回目が減衰でコンボ対象外になり、まとの再出現8秒は窓3秒を超える） | **決定済み**: 参加者2人のときだけ、同じ相手への減衰の窓5秒・2回目以降 ×0.75（以後下げない）・減衰ヒットもコンボ数に数える・倍率上限 ×1.5。3人以上は従来どおり（§6.3） | 決定済み |
 | 18 | はねっこの数値（ボールより小さく水平ノックバックも弱い）と、特殊アイテム所持中にボールへ切り替えられるか | 今は強制装備。数値は水平40〜45・クールダウン0.6秒案をテストで比較 | テスト後 |
-| 19 | ZENII系の商品（2倍パス・ブースト・パック。economy-and-shop.md §3.4）の価格と、初勝利ボーナスを倍率に含めるか | **ZENIIパック大以外は確定（オーナー承認 2026-11-10）**: 2倍パス 199 R$、30分ブースト 25 R$、パック小500枚 49 R$、パック中1,500枚 129 R$。**パック大（4,000枚）は確認中**（案299 R$ / オーナー伝達99 R$。99だと中より安くなるため、オーナーに再確認。確定まで実装しない）。初勝利ボーナスを倍率に含めるかは未決のまま | 大パックの価格だけ未決（オーナー） |
+| 19 | ZENII系の商品（2倍パス・ブースト・パック。economy-and-shop.md §3.4）の価格と、初勝利ボーナスを倍率に含めるか | **確定（オーナー承認 2026-11-10）**: 2倍パス 199 R$、30分ブースト 25 R$、パック小500枚 49 R$、パック中1,500枚 129 R$、パック大4,000枚 299 R$（以前の伝達の「99」は打ちまちがい）。初勝利ボーナスを倍率に含めるかは、この指示では内容が示されていないため economy-and-shop.md §3.4 の記載（未決）のまま | 価格は決定済み |
 
 ---
 
