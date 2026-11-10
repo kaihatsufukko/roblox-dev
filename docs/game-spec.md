@@ -242,7 +242,7 @@
 
 | 項目 | 値 |
 |---|---|
-| 場外の判定 | HumanoidRootPart の Y が `Arena.KillY`（= `FloorY − 30` = **-20.8**。§10.2）を下回る、または `Arena.Center` から水平に 40 studs 以上外へ出た（「Center から水平 40 stud 以上外」の既存ルールのまま。測定値は §5.5） |
+| 場外の判定 | HumanoidRootPart の Y が `Arena.KillY`（= `FloorY − 30` = **-20.8**。§10.2）を下回る、または床の端（`Center ± HalfSize`）から水平に 40 studs 以上外へ出た（中心から X か Z のどちらかで 110 stud 以上。測定値は §5.5） |
 | 落下後 | 2.0秒後にランダムな出現ポイントへテレポート（速度リセット）。LoadCharacter はしない（速いので） |
 | リスポーン後 | 出現保護 2.0秒 |
 | 落とした人のクレジット | 被弾から **6秒以内** に場外になった場合、最後に当てた人に場外ボーナス |
@@ -260,7 +260,7 @@
 | `Arena.HalfSize` | **70**（一辺 140 stud の正方形。Center ± 70、水平） |
 | `Arena.FloorY` | **9.2** |
 | `Arena.KillY` | `FloorY − 30` = **-20.8** |
-| 場外（横） | `Center` から水平に **40 stud 以上外**（§5.4 の既存ルール） |
+| 場外（横） | 床の端（`Center ± HalfSize`）から水平に **40 stud 以上外**。中心からだと X か Z のどちらかで 110 stud 以上（決定 2026-11-11。中心から40だと床の中になるため） |
 
 ```lua
 GameConfig.Arena = {
@@ -268,7 +268,7 @@ GameConfig.Arena = {
 	HalfSize = 70, -- 一辺 140 stud
 	FloorY = 9.2,
 	KillYOffset = -30, -- KillY = FloorY + KillYOffset = -20.8
-	OutOfBoundsMargin = 40, -- Center から水平 40 stud 以上外で場外
+	OutOfBoundsMargin = 40, -- 床の端（Center ± HalfSize）から水平 40 stud 以上外で場外
 	-- SpawnPoints / ItemSpawnPoints は Center からの相対座標（別途定義）
 }
 ```
@@ -715,7 +715,7 @@ ThrowConfig.ItemOrder = { "Ball", "Bouncer", "BeachBall", "Barrel", "Crate" } ::
 | # | 項目 | 現在の案 | 決める人 |
 |---|---|---|---|
 | 1 | 既存アリーナの名前・中心・大きさ・床の高さ（読み取り専用で参照する方法） | **決定済み**（スクリプターが実測、プロデューサー承認）: Config に手入力。`Center=(-363, 9.2, 73)`、`HalfSize=70`、`FloorY=9.2`（§5.5） | 決定済み |
-| 2 | `KillY`（場外の高さ）と範囲外の判定距離 | **決定済み**: `KillY = FloorY − 30 = -20.8`、横は Center から水平 40 studs 以上外（§5.5） | 決定済み |
+| 2 | `KillY`（場外の高さ）と範囲外の判定距離 | **決定済み**: `KillY = FloorY − 30 = -20.8`、横は床の端（Center ± HalfSize）から水平 40 studs 以上外（§5.5） | 決定済み |
 | 3 | ラウンド時間 | 75秒（60〜90） | テスト後 |
 | 4 | 最大人数 | 8人 | オーナー |
 | 5 | スマホの照準アシスト | なし | テスト後 |
