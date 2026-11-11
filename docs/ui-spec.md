@@ -848,7 +848,7 @@ end
 
 - フェーズは【既存】`Shared` の属性 `RoundPhase` / `PhaseEndsAt`（`GetServerTimeNow()` 基準）/ `LastSpurt`。
 
-**保存データの追加【新規提案】**: 今の `ProfileLogic.Profile`（v2）には所持品・装備がない。`owned: { string }`、`equippedSkins: { [string]: string }`、`equippedLanding: string`、`equippedTitle: string` を足して `ProfileLogic.Version = 3` にし、`DataLogic.validateProfile` / `mergeDefaults` / `copyProfile` も直す（ProfileLogic の先頭のコメントどおり）。Developer Product の二重付与を防ぐ PurchaseId の記録も必要（game-spec.md §10.3）だが、UI の範囲外なのでここでは書かない。
+**保存データの追加【新規提案】**: 今の `ProfileLogic.Profile`（v3、`937bbdb` で購入番号の記録を追加済み）には所持品・装備がない。`owned: { string }`、`equippedSkins: { [string]: string }`、`equippedLanding: string`、`equippedTitle: string` を足して `ProfileLogic.Version = 4` にし、`DataLogic.validateProfile` / `mergeDefaults` / `copyProfile` も直す（ProfileLogic の先頭のコメントどおり）。Developer Product の二重付与を防ぐ PurchaseId の記録は v3 で入っている（game-spec.md §10.3）。
 
 ### 5.3 サーバー側の確認
 
@@ -1246,7 +1246,7 @@ end
 | 13 | UIScale の範囲（0.86〜1.25）、カードの縦横比 0.78、パネルの Scale、トーストの秒数、返事待ち 10 秒、スピナーを出すまで 0.5 秒・長いときの 5 秒 | 仮の値。スマホ実機で調整 | テスト後 |
 | 14 | 失敗案内に「入り直す」ボタンを付けるか | 付けない（すぐ入り直してもロックが残っていて、また失敗しやすいため）。`TeleportService` で少し待ってから入り直すボタンは MVP 後に検討 | プロデューサー |
 | 15 | アイコン画像の制作（economy-and-shop.md §8.2 #15） | 仮の間は文字の代用表示（§1.5） | オーナー |
-| 16 | 結果画面で称号を出すための保存データ（v3）と `entries[i].title` | §5.2 の【新規提案】。称号の装備を保存するまでは称号の欄を出さない | 開発 |
+| 16 | 結果画面で称号を出すための保存データ（v4）と `entries[i].title` | §5.2 の【新規提案】。称号の装備を保存するまでは称号の欄を出さない | 開発 |
 
 ---
 
@@ -1255,6 +1255,6 @@ end
 1. `UiUtil` に色・`formatNumber`・`layoutClass`・`toast`・UIScale を足す【変更提案】
 2. `DataStatusController`（§4）— 今のコードだけで作れる（`DataStatus` 属性は既存）
 3. `ResultController` の作り直し（§3）— 既存の `RoundResults` で作れる部分から。`myScore` / `activityMet` / `privateServer`（一番上）はサーバー側を足してから
-4. 保存データ v3（所持・装備）、`ShopCatalog`、`ShopLogic`（Lune テスト）、`Remotes.func`
+4. 保存データ v4（所持・装備）、`ShopCatalog`、`ShopLogic`（Lune テスト）、`Remotes.func`
 5. `ShopService`（`ShopPurchase` / `ShopEquip` / `ShopGetState` / `ProfileUpdated`）と `ShopController`（ZENII 商品のタブ）
 6. Robux商品タブと `ShopPromptRobux`、`ProcessReceipt`（パック・ブースト）
