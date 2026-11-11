@@ -90,6 +90,28 @@ function SessionDataService.applyReward(player: Player, breakdown: RewardLogic.R
 	return balance
 end
 
+-- 2倍パスの所持が「わからない」まま渡したラウンドの差額を貯める（上限あり）。プロフィールが使えないときは何もしない
+function SessionDataService.addPendingPassBonus(player: Player, amount: number)
+	local profile = SessionDataService.get(player)
+	if profile then
+		ProfileLogic.addPendingPassBonus(profile, amount)
+	end
+end
+
+-- 貯めた差額を精算する（Owned なら ZENII に足す、NotOwned なら捨てる、Unknown なら何もしない）。
+-- 足した額と、書き換えたか（保存が必要か）を返す。プロフィールが使えない（読み込み中・Failed・WaitingLock など）ときは何もしない
+function SessionDataService.settlePendingPassBonus(player: Player, state: MonetizationLogic.PassState): (number, boolean)
+	local profile = SessionDataService.get(player)
+	if not profile then
+		return 0, false
+	end
+	local granted, changed = MonetizationLogic.settlePendingPassBonus(profile, state)
+	if granted > 0 then
+		player:SetAttribute("Zenii", profile.zenii)
+	end
+	return granted, changed
+end
+
 -- 30分ブーストの購入を付与する（延長＋PurchaseId の記録）。取り消し用の情報を返す。
 -- プロフィールが使えないときは nil。保存と結果の判定は呼ぶ側（MonetizationService.processReceipt）
 function SessionDataService.applyBoostPurchase(

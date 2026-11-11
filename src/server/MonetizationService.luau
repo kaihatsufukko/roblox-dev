@@ -8,6 +8,8 @@
 --     報酬の倍率は「持っていない」扱い。報酬の計算や購入画面の判定のたびに、裏で確認し直す。
 --     PromptGamePassPurchaseFinished でも更新する（遅れて返ってきた false で true を消さない）。
 --     報酬の計算（multiplierFlags）はキャッシュだけを見て待たない（Heartbeat の tick の中で呼ばれるため。監査 2-2）
+--     「わからない」で渡したラウンドは、2倍パスだった場合との差額をプロフィール（pendingPassBonus、上限あり）に貯め、
+--     あとで Owned と確定したら ZENII に足して保存、NotOwned と確定したら捨てる（ここで今買えたときも捨てる）
 --   - ブースト: プロフィールの boostExpiresAt（os.time）で判定。重ねると延長
 --   - ProcessReceipt: PurchaseId をプロフィールに記録して二重付与しない。保存が成功してから PurchaseGranted。
 --     読み込み済みでない・保存できない・保存に失敗したら NotProcessedYet（Roblox があとで再試行する）。
@@ -45,8 +47,24 @@ end
 
 local passChangedHandlers: { (Player) -> () } = {}
 
+-- 2倍パスの差額（Profile.pendingPassBonus）の精算。所持が確定していて、プロフィールが使えるときだけ
+-- （Loading / WaitingLock / Failed / Lost では SessionDataService が何もしない）。
+-- ZENII を足すのと 0 に戻すのは同じプロフィールへの同時の書き換えなので、保存に失敗しても二重にはならない
+-- （次の保存で両方一緒に書かれる。一度も書けなければ DataStore 側は精算前のままで、次のセッションで1回だけ精算される）
+local function settlePassBonus(player: Player, state: MonetizationLogic.PassState, save: boolean)
+	local granted, changed = SessionDataService.settlePendingPassBonus(player, state)
+	if granted > 0 then
+		print(`[MonetizationService] 2倍パスの差額を付与 {player.UserId}: {granted}`)
+	end
+	if changed and save then
+		task.spawn(DataService.saveNow, player)
+	end
+end
+
 local function publish(player: Player)
 	local state = passStateOf(player)
+	-- 所持の確認ができた・データが読み込めたときに、貯めた差額を精算する
+	settlePassBonus(player, state, true)
 	local before = player:GetAttribute("DoublePassState")
 	player:SetAttribute("DoublePassState", state)
 	player:SetAttribute("HasDoublePass", state == "Owned")
@@ -125,6 +143,13 @@ function MonetizationService.multiplierFlags(
 	local profile = if owns then nil else SessionDataService.get(player)
 	local flags = MonetizationLogic.multiplierFlags(owns, profile, os.time())
 	return { hasDoublePass = flags.hasDoublePass, boostActive = flags.boostActive, passUnknown = state == "Unknown" }
+end
+
+-- RewardService から: 2倍パスが「わからない」まま報酬を渡したので、差額（shortfall）を貯める。
+-- 所持がもう確定していればその場で精算する（保存は呼んだ側の報酬の保存でまとめて行う）。待たない
+function MonetizationService.recordUnknownPassReward(player: Player, shortfall: number)
+	SessionDataService.addPendingPassBonus(player, shortfall)
+	settlePassBonus(player, passStateOf(player), false)
 end
 
 -- MarketplaceService.ProcessReceipt。PurchaseGranted を返すのは「付与済み」か「付与して保存が成功した」ときだけ
@@ -206,6 +231,10 @@ function MonetizationService.start()
 		end
 		if not MonetizationLogic.isRealId(passId) or player.Parent ~= Players then
 			return
+		end
+		if passCache[player] ~= true then
+			-- 今買えた = それまでは持っていなかった: 「わからない」の間に貯めた差額は捨てる
+			settlePassBonus(player, "NotOwned", true)
 		end
 		passCache[player] = true
 		publish(player)

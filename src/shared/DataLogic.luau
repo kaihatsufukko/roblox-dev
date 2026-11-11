@@ -87,6 +87,9 @@ function DataLogic.validateProfile(raw: any): (boolean, string?)
 	if not nonNegInt("boostExpiresAt") then
 		return false, "boostExpiresAt"
 	end
+	if not nonNegInt("pendingPassBonus") then
+		return false, "pendingPassBonus"
+	end
 	local day = raw.lastFirstWinDay
 	if day ~= nil and not (isInteger(day) and day >= -1) then
 		return false, "lastFirstWinDay"
@@ -210,6 +213,10 @@ function DataLogic.mergeDefaults(raw: { [string]: any }): ProfileLogic.Profile
 	if raw.equippedTitle ~= nil then
 		p.equippedTitle = raw.equippedTitle
 	end
+	-- 版を上げずに足した項目（無いデータは 0 のまま）。上限を超えていたら上限に丸める
+	if raw.pendingPassBonus ~= nil then
+		p.pendingPassBonus = math.min(raw.pendingPassBonus, GameConfig.Reward.PendingPassBonusMax)
+	end
 	p.version = ProfileLogic.Version
 	return p
 end
@@ -228,6 +235,7 @@ function DataLogic.copyProfile(profile: ProfileLogic.Profile): ProfileLogic.Prof
 		equippedSkins = table.clone(profile.equippedSkins),
 		equippedLanding = profile.equippedLanding,
 		equippedTitle = profile.equippedTitle,
+		pendingPassBonus = profile.pendingPassBonus,
 	}
 end
 

@@ -1,8 +1,10 @@
 --!strict
 -- プレイヤーの保存データの形と、報酬の加算（純Luau、Roblox API不使用）。
 -- DataService がこのテーブルをそのまま UpdateAsync で保存する（「数値・文字列・配列だけ」で作る）。
--- 項目を足したら Version を上げ、DataLogic.validateProfile / mergeDefaults も直す。
+-- 項目を足したら Version を上げ、DataLogic.validateProfile / mergeDefaults / copyProfile も直す。
+-- （例外: pendingPassBonus は版を上げずに足した。理由は型の注記）
 
+local GameConfig = require("./GameConfig")
 local RewardLogic = require("./RewardLogic")
 
 export type Profile = {
@@ -18,6 +20,12 @@ export type Profile = {
 	equippedSkins: { [string]: string }, -- 物の id（ThrowConfig.Items のキー）-> スキンの id。無い物は元の見た目
 	equippedLanding: string, -- 着地エフェクトの id
 	equippedTitle: string, -- 称号の id
+	-- 2倍パスの所持が「わからない」まま渡したラウンドの差額（上限 GameConfig.Reward.PendingPassBonusMax）。
+	-- 所持が Owned と確定したら ZENII に足して 0、NotOwned なら 0 に捨てる（MonetizationLogic.settlePendingPassBonus）。
+	-- 版は上げない: 既定値 0 で、無い古いデータは読み込み時に 0 で補う。版を上げると、入れ替え中の古いサーバーが
+	-- このデータを "too_new" で読めなくなる（遊べなくなる）。逆に古いサーバーは知らない項目を捨てるので
+	-- 差額が消えるだけで済む（二重には渡らない）
+	pendingPassBonus: number,
 }
 
 local ProfileLogic = {}
@@ -45,7 +53,17 @@ function ProfileLogic.new(): Profile
 		equippedSkins = {},
 		equippedLanding = ProfileLogic.DefaultLanding,
 		equippedTitle = ProfileLogic.DefaultTitle,
+		pendingPassBonus = 0,
 	}
+end
+
+-- 2倍パスの差額を貯める（上限まで）。新しい貯まり額を返す
+function ProfileLogic.addPendingPassBonus(profile: Profile, amount: number): number
+	if amount == amount and amount > 0 then
+		local cap = GameConfig.Reward.PendingPassBonusMax
+		profile.pendingPassBonus = math.min(cap, profile.pendingPassBonus + math.floor(amount))
+	end
+	return profile.pendingPassBonus
 end
 
 function ProfileLogic.isFirstWinAvailable(profile: Profile, day: number): boolean

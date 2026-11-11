@@ -113,6 +113,15 @@ function RewardLogic.applyMultipliers(base: number, privateFactor: number, multi
 	return math.floor(base * privateFactor * multiplier + EPS)
 end
 
+-- 2倍パスを持っていた場合との差額。所持が「わからない」まま（等倍・ブースト）で渡したラウンドの、あとで足す分。
+-- 同じ base（初勝利を含む）・プライベート係数で、倍率だけ「2倍パスあり」（ブーストと合わせても上限 ×2）にして比べる
+function RewardLogic.doublePassShortfall(breakdown: RewardBreakdown): number
+	local withPass = math.max(breakdown.multiplier, RewardLogic.zeniiMultiplier(true, false))
+	withPass = math.min(withPass, GameConfig.Reward.MaxZeniiMultiplier)
+	local full = RewardLogic.applyMultipliers(breakdown.base, breakdown.privateFactor, withPass)
+	return math.max(0, full - math.max(0, breakdown.total))
+end
+
 local function finish(
 	input: RewardInput,
 	participation: number,

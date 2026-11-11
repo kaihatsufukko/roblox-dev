@@ -223,6 +223,9 @@ GameConfig.Reward = {
 	BoostMultiplier = 1.5, -- 30分ZENIIブースト
 	MaxZeniiMultiplier = 2, -- 重ねても最大 ×2（大きい方を使う。足し算・掛け算はしない）
 	PrivateServerFactor = 0.5, -- プライベートサーバーは報酬半分・初勝利なし（ZENII 倍率はこの後にかける）
+	-- 2倍パスの所持が「わからない」まま渡したラウンドの差額を貯めておく上限（Profile.pendingPassBonus）。
+	-- 1ラウンドの差額は最大 75 程度（参加10＋順位15＋スコア20＋初勝利30）なので、20ラウンドぶん
+	PendingPassBonusMax = 1500,
 	RankRewardMinHits = 3,
 	RankRewardMinGimmick = 2,
 	DayLengthSeconds = 86400, -- 未決 §12 #12: 1日のリセットは UTC 0:00

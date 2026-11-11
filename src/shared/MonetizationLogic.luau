@@ -67,6 +67,25 @@ function MonetizationLogic.passForReward(state: PassState): boolean
 	return state == "Owned"
 end
 
+-- 2倍パスの差額（Profile.pendingPassBonus）を精算する。
+--   "Owned"   : ZENII に足して 0 に戻す（足した額を返す）
+--   "NotOwned": 0 に捨てる（0 を返す）
+--   "Unknown" : 何もしない（0 を返す）
+-- 2つ目の戻り値 = プロフィールを書き換えたか（保存が必要か）。足すのと 0 に戻すのを同時に行うので、
+-- 同じプロフィールで2回呼んでも二重には足さない（保存はこの2つが必ず一緒に書かれる）
+function MonetizationLogic.settlePendingPassBonus(profile: ProfileLogic.Profile, state: PassState): (number, boolean)
+	local pending = profile.pendingPassBonus
+	if state == "Unknown" or pending <= 0 then
+		return 0, false
+	end
+	profile.pendingPassBonus = 0
+	if state == "Owned" then
+		profile.zenii += pending
+		return pending, true
+	end
+	return 0, true
+end
+
 -- その PurchaseId をもう付与したか
 function MonetizationLogic.hasPurchase(profile: ProfileLogic.Profile, purchaseId: string): boolean
 	return table.find(profile.purchaseIds, purchaseId) ~= nil

@@ -24,6 +24,7 @@ MovementService.start() -- 移動距離のチェック（テレポート対策�
 DataService.start() -- 読み込み・保存（SessionDataService につなぐ）
 MonetizationService.start() -- 2倍パスの所持確認・ブースト
 RewardService.setMultiplierProvider(MonetizationService.multiplierFlags)
+RewardService.setOnPassUnknownReward(MonetizationService.recordUnknownPassReward) -- 2倍パスの差額を貯める
 ScoreService.start()
 RagdollService.start()
 HitService.start()

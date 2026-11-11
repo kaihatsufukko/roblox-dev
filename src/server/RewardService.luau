@@ -58,6 +58,13 @@ function RewardService.setMultiplierProvider(provider: (Player) -> MultiplierFla
 	multiplierProvider = provider
 end
 
+-- 2倍パスが「わからない」まま渡したとき、その差額（RewardLogic.doublePassShortfall）を渡して呼ぶ。
+-- init.server.luau で MonetizationService.recordUnknownPassReward に差し替える（待ってはいけない。保存はこの後 grant が行う）
+local onPassUnknownReward: ((Player, number) -> ())? = nil
+function RewardService.setOnPassUnknownReward(handler: (Player, number) -> ())
+	onPassUnknownReward = handler
+end
+
 -- 付与した人ごとに呼ぶ（ShopService が ProfileUpdated(reason = "reward") を送る。「あと約Nラウンド」の平均の更新）
 local onGranted: ((Player) -> ())? = nil
 function RewardService.setOnGranted(handler: (Player) -> ())
@@ -152,6 +159,21 @@ function RewardService.grant(summary: RoundSummary)
 				myRank = e.rank,
 			}
 			continue
+		end
+		if flags.passUnknown == true and onPassUnknownReward then
+			-- 等倍（またはブースト）で渡した: 2倍パスだった場合の差額を貯める（確認できたら足す・捨てる）。
+			-- 下の保存で報酬と一緒に書かれる
+			local handler = onPassUnknownReward
+			local shortfall = RewardLogic.doublePassShortfall(breakdown)
+			local okHook, err = pcall(handler, p.player, shortfall)
+			if not okHook then
+				warn(`[RewardService] 2倍パスの差額の記録に失敗 {p.player.UserId}: {err}`)
+			end
+			-- 所持がもう確定していればその場で精算されることがあるので、残高を取り直す
+			local after = SessionDataService.get(p.player)
+			if after then
+				balance = after.zenii
+			end
 		end
 		task.spawn(DataService.saveNow, p.player) -- §3 Results: 付与と保存
 		if onGranted then
