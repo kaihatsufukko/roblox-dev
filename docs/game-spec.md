@@ -701,7 +701,7 @@ ThrowConfig.ItemOrder = { "Ball", "Bouncer", "BeachBall", "Barrel", "Crate" } ::
 | 速度の上限 | 初速は `baseSpeed..maxSpeed` をサーバーで計算。クライアントの値は一切使わない（既存） |
 | 生成位置 | 投げ物の出現位置は **サーバーが決める**。HumanoidRootPart から計算（既存。`MaxThrowDistanceFromCharacter`）。クライアントの位置は使わない |
 | 投げる位置（テレポート対策） | 投げるとき、サーバーは投げた人のキャラが Arena の範囲内（`Center ± HalfSize`、水平）にいるか確かめ、**外なら投げを無視する**（本人には「エリアの外では投げられません」と表示。1秒に1回まで） |
-| 移動距離（テレポート対策） | サーバーが毎フレーム HumanoidRootPart の位置を見て、前回位置から歩ける水平距離（`WalkSpeed × 経過時間 × 1.25 + 6`。経過時間は最大1秒）を超えて動いたら、**2秒間 投げと拾いを無視**する。ラグドール中・落下中とその後1.5秒、サーバーのテレポート後1秒、歩きのボヨンパッド後1.5秒、出現後1秒は調べない（`MovementLogic` / `MovementService`、`GameConfig.Movement`） |
+| 移動距離（テレポート対策） | サーバーが毎フレーム HumanoidRootPart の位置を見る。「動ける水平距離」を時間に応じて `WalkSpeed × 1.25`/秒ずつためて（上限 `WalkSpeed × 1.25 × 1.5秒 + 6`。通信の遅れでまとめて届いた移動はこの上限で吸収）、動いた分を引く。足りなければ**最後に信頼できた位置へ戻し（PivotTo）、2秒間 投げと拾いを無視**する。ラグドール中・落下中、サーバーのテレポート後1秒、出現後1秒は調べない。起き上がり・落下から戻った後1.5秒（起き上がり時の水平速度ぶん、最大120）と歩きのボヨンパッド後1.5秒（+10）は調べ続け、その分だけ速さを上乗せする（`MovementLogic` / `MovementService`、`GameConfig.Movement`） |
 | 出現位置の壁チェック | キャラの中心から出現位置まで Raycast。下向き以外の投げは、投げる物の半径で Spherecast も行う。壁で止めたら本人に「壁が近すぎて投げられません」 |
 | 同時投射物数・寿命 | `MaxProjectilesPerPlayer`, `ProjectileLifetime`（既存） |
 | 投げる物の種類・残り回数 | サーバーの `heldItemId / heldUses` だけ。クライアントから itemId を受け取らない |

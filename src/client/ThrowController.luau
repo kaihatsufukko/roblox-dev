@@ -6,7 +6,7 @@
 --   スマホ（投げるボタン）・ゲームパッド（R2） : 照準（レティクル）方向（ViewportPointToRay）。
 --     照準は画面中央より少し上（AimScreenY）。中央だと標準カメラでは自分の頭に重なり、近くの床に向かって飛ぶため。
 --   スマホのボタンと R2 は ContextActionService の1つのアクション。マウスは UserInputService。
--- チャージの解除（投げない）: ウィンドウのフォーカスが外れた、キャラが死んだ、ラウンドのフェーズが変わった、
+-- チャージの解除（投げない）: ウィンドウのフォーカスが外れた、キャラが死んだ、ラウンドのフェーズが Playing 以外に変わった、
 --   MaxChargeTime + CHARGE_AUTO_CANCEL_EXTRA 秒押し続けた（ボタンを隠したときに離した入力が届かない場合の保険）。
 -- 上下角の制限はサーバーで行う（ここでは丸めない）。
 
@@ -199,8 +199,13 @@ function ThrowController.start()
 	end
 	player.CharacterAdded:Connect(onCharacter)
 
-	-- ラウンドのフェーズが変わったら解除（Results・Countdown で投げるボタンを隠すときも含む）
-	Shared:GetAttributeChangedSignal("RoundPhase"):Connect(cancelCharge)
+	-- ラウンドのフェーズが Playing 以外に変わったら解除（Results・Countdown で投げるボタンを隠すとき）。
+	-- Playing になったとき（GO 直後）は解除しない（押し始めた投げを消さない）
+	Shared:GetAttributeChangedSignal("RoundPhase"):Connect(function()
+		if Shared:GetAttribute("RoundPhase") ~= "Playing" then
+			cancelCharge()
+		end
+	end)
 
 	-- 押しっぱなしのまま離した入力が届かなかったときの保険
 	RunService.Heartbeat:Connect(function()

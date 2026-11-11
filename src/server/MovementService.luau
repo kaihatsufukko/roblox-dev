@@ -1,9 +1,10 @@
 --!strict
 -- 移動距離のチェック（テレポート対策。docs/game-spec.md §11）。判定は Shared/MovementLogic（Lune でテスト）。
--- 毎フレーム HumanoidRootPart の位置を観測し、歩ける距離（WalkSpeed × 経過時間 + 余裕）を超えて動いたら
--- しばらく投げ（ThrowService）と拾い（RoundService → ItemSpawnService）を無視する。
--- 除外: ラグドール中・落下中（RagdollService が setIncapacitatedCheck で渡す）とその直後、
---       サーバーのテレポート（RagdollService.teleport）、歩きのボヨンパッド（GimmickService）、キャラ出現。
+-- 毎フレーム HumanoidRootPart の位置を観測し、時間に応じてたまる「動ける距離」を超えて動いたら
+-- 最後に信頼できた位置へ PivotTo で戻し、しばらく投げ（ThrowService）と拾い（RoundService → ItemSpawnService）を無視する。
+-- 調べない: ラグドール中・落下中（RagdollService が setIncapacitatedCheck で渡す）、
+--           サーバーのテレポート（RagdollService.teleport）、キャラ出現。
+-- 調べ続けて速さを上乗せ: 起き上がり・落下から戻った直後、歩きのボヨンパッド（GimmickService）。
 -- このモジュールはほかのサービスを require しない（循環を避けるため）。
 
 local Players = game:GetService("Players")
@@ -65,12 +66,33 @@ local function observe(player: Player, now: number): boolean
 	end
 	local incap = incapacitatedCheck(player)
 	if e.incapacitated and not incap then
-		-- 起き上がった・落下から戻った直後はノックバックの惰性で速く動くことがある
-		MovementLogic.exempt(e.tracker, now, cfg.RagdollRecoverExempt)
+		-- 起き上がった・落下から戻った直後はノックバックの惰性で速く動くことがある。
+		-- 調べるのは止めず、今の水平速度（まだサーバー所有の間に測った値）だけ許容を足す
+		local v = root.AssemblyLinearVelocity
+		local horizontal = math.min(Vector3.new(v.X, 0, v.Z).Magnitude, cfg.RecoverMaxExtraSpeed)
+		MovementLogic.boost(e.tracker, now, cfg.RagdollRecoverBoost, horizontal)
 	end
 	e.incapacitated = incap
 	local p = root.Position
-	return MovementLogic.observe(e.tracker, { x = p.X, y = p.Y, z = p.Z }, now, humanoid.WalkSpeed, incap)
+	local suspicious =
+		MovementLogic.observe(e.tracker, { x = p.X, y = p.Y, z = p.Z }, now, humanoid.WalkSpeed, incap)
+	if suspicious then
+		-- 最後に信頼できた位置へ戻す（向きはそのまま、水平の速度は消す）
+		local target = MovementLogic.rollbackTarget(e.tracker)
+		local character = player.Character
+		if target and character then
+			local delta = Vector3.new(target.x, target.y, target.z) - root.Position
+			if delta.X == delta.X and delta.Magnitude < math.huge then
+				character:PivotTo(character:GetPivot() + delta)
+			else
+				-- 今の位置が NaN などのとき
+				character:PivotTo(CFrame.new(target.x, target.y, target.z))
+			end
+			local lv = root.AssemblyLinearVelocity
+			root.AssemblyLinearVelocity = Vector3.new(0, if lv.Y == lv.Y then lv.Y else 0, 0)
+		end
+	end
+	return suspicious
 end
 
 function MovementService.setIncapacitatedCheck(check: (Player) -> boolean)
@@ -82,6 +104,14 @@ function MovementService.exempt(player: Player, seconds: number?)
 	local e = getEntry(player)
 	if e then
 		MovementLogic.exempt(e.tracker, os.clock(), seconds or cfg.TeleportExempt)
+	end
+end
+
+-- seconds 秒のあいだ、調べ続けたまま水平の速さを extraSpeed だけ上乗せする（歩きのボヨンパッドなど）
+function MovementService.boost(player: Player, seconds: number, extraSpeed: number)
+	local e = getEntry(player)
+	if e then
+		MovementLogic.boost(e.tracker, os.clock(), seconds, extraSpeed)
 	end
 end
 

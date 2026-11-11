@@ -105,8 +105,8 @@ local function onPadTouched(pad: Pad, hit: BasePart)
 			return
 		end
 		pad.walkCooldown[player] = now + cfg.PointCooldown
-		-- 跳ねた直後は移動距離チェック（テレポート対策）から外す
-		MovementService.exempt(player, GameConfig.Movement.PadExempt)
+		-- 跳ねた直後も移動距離チェック（テレポート対策）は続け、パッドの水平速度ぶんだけ許容を足す
+		MovementService.boost(player, GameConfig.Movement.PadBoost, GameConfig.Movement.PadExtraSpeed)
 		-- 歩いているキャラはクライアント所有なので、本人のクライアントで速度を与える（点数なし）
 		fxRemote:FireClient(player, { kind = "WalkBounce", velocity = cfg.WalkLaunch, position = pad.top.Position })
 		fxRemote:FireAllClients({ kind = "PadFlash", position = pad.top.Position })
