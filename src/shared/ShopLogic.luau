@@ -50,16 +50,28 @@ function ShopLogic.isDataUsable(status: any): boolean
 	return type(status) == "string" and DataLogic.canUseProfile(status :: any)
 end
 
--- 持っているか（無料の標準品は常に所持）
-function ShopLogic.isOwned(profile: ProfileLogic.Profile, entry: ShopCatalog.ShopEntry): boolean
-	return entry.priceCoins <= 0 or table.find(profile.owned, entry.id) ~= nil
+-- Game Pass の所持（キー -> 持っているか）。Owned のときだけ true。nil・false・キーが無い = 持っていない扱い
+export type Passes = { [string]: boolean }
+-- Game Pass の所持の3状態（キー -> 状態）。装備の判定で Unknown を「確認中」と区別するのに使う
+export type PassStates = { [string]: PassState }
+
+-- 持っているか。
+--   Game Pass の物（entry.pass）: passes[entry.pass] == true のときだけ（priceCoins = 0 でも無料ではない。
+--     保存データの owned に id が紛れ込んでいても見ない。所持は保存しない purchase-grant-spec.md §4.3）
+--   無料の標準品: 常に所持
+--   それ以外: 保存データの owned にある
+function ShopLogic.isOwned(profile: ProfileLogic.Profile, entry: ShopCatalog.ShopEntry, passes: Passes?): boolean
+	if entry.pass ~= nil then
+		return passes ~= nil and passes[entry.pass] == true
+	end
+	return ShopCatalog.isFree(entry) or table.find(profile.owned, entry.id) ~= nil
 end
 
--- 所持品の id（無料の標準品を含む。カタログに無い id は出さない）
-function ShopLogic.ownedIds(profile: ProfileLogic.Profile): { string }
+-- 所持品の id（無料の標準品・持っている Game Pass の物を含む。カタログに無い id は出さない）
+function ShopLogic.ownedIds(profile: ProfileLogic.Profile, passes: Passes?): { string }
 	local out = {}
 	for _, entry in ShopCatalog.Entries do
-		if ShopLogic.isOwned(profile, entry) then
+		if ShopLogic.isOwned(profile, entry, passes) then
 			table.insert(out, entry.id)
 		end
 	end
@@ -72,8 +84,8 @@ function ShopLogic.canPurchase(profile: ProfileLogic.Profile, itemId: any): (boo
 		return false, "bad_request", nil
 	end
 	local entry = ShopCatalog.get(itemId)
-	if entry == nil or entry.priceCoins <= 0 then
-		return false, "not_found", nil -- 無い／無料の標準品（買う物ではない）
+	if entry == nil or entry.pass ~= nil or entry.priceCoins <= 0 then
+		return false, "not_found", nil -- 無い／Game Pass の物（ZENII では買えない）／無料の標準品（買う物ではない）
 	end
 	if ShopLogic.isOwned(profile, entry) then
 		return false, "already_owned", entry
@@ -91,11 +103,14 @@ function ShopLogic.applyPurchase(profile: ProfileLogic.Profile, entry: ShopCatal
 	return profile.zenii
 end
 
--- 装備の可否（ui-spec.md §5.3 ShopEquip #5〜#7）。equip = false は「はずす」（スキンだけ）
+-- 装備の可否（ui-spec.md §5.3 ShopEquip #5〜#7）。equip = false は「はずす」（スキンだけ）。
+-- Game Pass の物（purchase-grant-spec.md §4.5）: はずすのは状態に関係なく ok、Owned → ok、
+-- Unknown → "checking"（確認中。持っていないとは言わない）、NotOwned・仮 ID・passStates なし → "not_owned"
 function ShopLogic.canEquip(
 	profile: ProfileLogic.Profile,
 	itemId: any,
-	equip: any
+	equip: any,
+	passStates: PassStates?
 ): (boolean, string, ShopCatalog.ShopEntry?)
 	if not ShopLogic.isValidItemId(itemId) or (equip ~= nil and type(equip) ~= "boolean") then
 		return false, "bad_request", nil
@@ -113,10 +128,33 @@ function ShopLogic.canEquip(
 	if entry.category == "Skin" and entry.targetItemId == nil then
 		return false, "not_equippable", entry
 	end
+	if entry.pass ~= nil then
+		if equip == false then
+			return true, "ok", entry -- 7a: はずすのは持っていなくてもできる
+		end
+		local state = if passStates then passStates[entry.pass] else nil
+		if state == "Owned" then
+			return true, "ok", entry
+		elseif state == "Unknown" then
+			return false, "checking", entry
+		end
+		return false, "not_owned", entry
+	end
 	if not ShopLogic.isOwned(profile, entry) then
 		return false, "not_owned", entry
 	end
 	return true, "ok", entry
+end
+
+-- 3状態の表から、所持の表（Owned のときだけ true）を作る
+function ShopLogic.passesFromStates(states: PassStates?): Passes
+	local out: Passes = {}
+	if states then
+		for key, state in states do
+			out[key] = state == "Owned"
+		end
+	end
+	return out
 end
 
 -- 装備を反映する（canEquip が ok のものだけ渡す）。保存データが変わったら true（同じ物の再装備などは false = 保存不要）
@@ -150,18 +188,20 @@ function ShopLogic.applyEquip(profile: ProfileLogic.Profile, entry: ShopCatalog.
 	return false
 end
 
--- 今の装備（保存データの値のうち、カタログにあって所持しているものだけ。それ以外は標準に戻す）
-function ShopLogic.equippedState(profile: ProfileLogic.Profile): EquippedState
+-- 今の装備（保存データの値のうち、カタログにあって所持しているものだけ。それ以外は標準に戻す）。
+-- 返す表から外すだけで、保存データ（profile.equippedSkins）の値は消さない（Game Pass が Unknown の間も残り、
+-- Owned と確認できたら自動で戻る。purchase-grant-spec.md §4.3）
+function ShopLogic.equippedState(profile: ProfileLogic.Profile, passes: Passes?): EquippedState
 	local skins = {}
 	for target, id in profile.equippedSkins do
 		local entry = ShopCatalog.get(id)
-		if entry and entry.category == "Skin" and entry.targetItemId == target and ShopLogic.isOwned(profile, entry) then
+		if entry and entry.category == "Skin" and entry.targetItemId == target and ShopLogic.isOwned(profile, entry, passes) then
 			skins[target] = id
 		end
 	end
 	local function pick(id: string, category: ShopCatalog.Category, default: string): string
 		local entry = ShopCatalog.get(id)
-		if entry and entry.category == category and ShopLogic.isOwned(profile, entry) then
+		if entry and entry.category == category and ShopLogic.isOwned(profile, entry, passes) then
 			return id
 		end
 		return default
@@ -213,18 +253,19 @@ end
 function ShopLogic.profileView(profile: ProfileLogic.Profile, reason: string, passes: { [string]: boolean }?): ProfileView
 	return {
 		reason = reason,
-		owned = ShopLogic.ownedIds(profile),
+		owned = ShopLogic.ownedIds(profile, passes),
 		passes = passes or {},
-		equipped = ShopLogic.equippedState(profile),
+		equipped = ShopLogic.equippedState(profile, passes),
 		rewardAverage = ShopLogic.rewardAverage(profile),
 	}
 end
 
 -- 結果画面の「もうすぐ買える」（ui-spec.md §3.2）: 持っていない ZENII 商品のうち、価格 − 所持 が一番小さい物
+-- （Game Pass の物は ZENII で買えないので出さない）
 function ShopLogic.nextTarget(owned: { string }, zenii: number): ShopCatalog.ShopEntry?
 	local best: ShopCatalog.ShopEntry? = nil
 	for _, entry in ShopCatalog.Entries do
-		if entry.priceCoins > 0 and not table.find(owned, entry.id) then
+		if entry.pass == nil and entry.priceCoins > 0 and not table.find(owned, entry.id) then
 			if best == nil or entry.priceCoins - zenii < best.priceCoins - zenii then
 				best = entry
 			end
@@ -301,10 +342,14 @@ end
 -- クライアントの表示状態（表示だけ。最終判断はサーバー）
 ---------------------------------------------------------------------------
 
--- 2倍パスのカード（ui-spec.md §2.6.1）
+-- Game Pass のカード（2倍パス ui-spec.md §2.6.1、ネオンスキンセット purchase-grant-spec.md §4.2）。
+-- 知らないキー・Game Pass でないキーは "Preparing"（売らない）
 export type PassCardState = "Purchased" | "Preparing" | "Unavailable" | "Checking" | "Buy"
-function ShopLogic.doublePassCardState(passState: any, dataStatus: any, productId: any?): PassCardState
-	local product = ShopCatalog.getRobux("double_pass") :: ShopCatalog.RobuxProduct
+function ShopLogic.passCardState(key: any, passState: any, dataStatus: any, productId: any?): PassCardState
+	local product = ShopCatalog.getRobux(key)
+	if product == nil or product.kind ~= "GamePass" then
+		return "Preparing"
+	end
 	if passState == "Owned" then
 		return "Purchased"
 	end
@@ -318,6 +363,11 @@ function ShopLogic.doublePassCardState(passState: any, dataStatus: any, productI
 		return "Checking" -- Unknown・属性がまだ無い
 	end
 	return "Buy"
+end
+
+-- 2倍パスのカード（passCardState("double_pass", ...) と同じ。前からある名前）
+function ShopLogic.doublePassCardState(passState: any, dataStatus: any, productId: any?): PassCardState
+	return ShopLogic.passCardState("double_pass", passState, dataStatus, productId)
 end
 
 -- 30分ブーストのカード（ui-spec.md §2.6.2）。2倍パス所持者には出さない（Hidden）。
@@ -351,15 +401,20 @@ function ShopLogic.boostCardState(
 	return if remaining > 0 then "Extend" else "Buy"
 end
 
--- ZENII 商品のカード（ui-spec.md §2.4.2。優先順位: 使えない ＞ 処理中 ＞ 装備中 ＞ 所持 ＞ 買える／不足）
-export type ItemCardState = "Unavailable" | "Processing" | "Equipped" | "Owned" | "Buy" | "Short"
+-- ZENII 商品のカード（ui-spec.md §2.4.2。優先順位: 使えない ＞ 処理中 ＞ 装備中 ＞ 所持 ＞ 買える／不足）。
+-- Game Pass の物（ネオンスキン。purchase-grant-spec.md §4.2）は所持を passState（その Game Pass の3状態）だけで決め、
+-- 持っていなければ 売っていない（仮 ID・付与処理なし）→ "Preparing" ＞ Unknown・未着 → "Checking" ＞ NotOwned → "Limited"。
+-- owned（ProfileUpdated の所持一覧）に id があっても Game Pass の物は見ない
+export type ItemCardState = "Unavailable" | "Processing" | "Equipped" | "Owned" | "Buy" | "Short" | "Limited" | "Checking" | "Preparing"
 function ShopLogic.itemCardState(
 	entry: ShopCatalog.ShopEntry,
 	owned: { string },
 	equipped: EquippedState?,
 	zenii: number?,
 	dataUsable: boolean,
-	processing: boolean
+	processing: boolean,
+	passState: any?,
+	passProductId: any?
 ): ItemCardState
 	if not dataUsable then
 		return "Unavailable"
@@ -367,7 +422,19 @@ function ShopLogic.itemCardState(
 	if processing then
 		return "Processing"
 	end
-	local isOwned = entry.priceCoins <= 0 or table.find(owned, entry.id) ~= nil
+	local isOwned
+	if entry.pass ~= nil then
+		isOwned = passState == "Owned"
+		if not isOwned then
+			local product = ShopCatalog.getRobux(entry.pass)
+			if product == nil or not ShopLogic.isRobuxForSale(product, passProductId) then
+				return "Preparing"
+			end
+			return if passState == "NotOwned" then "Limited" else "Checking"
+		end
+	else
+		isOwned = ShopCatalog.isFree(entry) or table.find(owned, entry.id) ~= nil
+	end
 	if isOwned then
 		local eq = equipped
 		if eq then

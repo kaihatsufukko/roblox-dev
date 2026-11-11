@@ -1,6 +1,8 @@
 --!strict
 -- UI の文字の組み立て（docs/ui-spec.md §1.4・§2.6.2・§2.9・§3.4）。純Luau（Lune でテストする）。
 
+local ShopCatalog = require("./ShopCatalog")
+
 local UiFormat = {}
 
 -- 3桁ごとのカンマ区切り。1175 -> "1,175"、-1200 -> "-1,200"（小数は切り捨て）
@@ -50,6 +52,33 @@ local CODE_TEXT: { [string]: string } = {
 }
 UiFormat.NetworkError = "通信に失敗しました。もう一度ためしてください"
 UiFormat.RobuxSlow = "購入の反映に時間がかかっています。しばらくしても反映されないときは、入り直してください"
+-- Game Pass（ネオンスキンセットなど）の反映が来ない（purchase-grant-spec.md §7）
+UiFormat.RobuxSlowPass = "購入の確認に時間がかかっています。しばらく待つか、入り直してください"
+-- Game Pass の物を装備しようとして "checking"（purchase-grant-spec.md §7）
+UiFormat.EquipChecking = "購入済みか確認中です。少し待ってからもう一度ためしてください"
+
+-- RobuxGranted（{ kind, key, zenii?, boostExpiresAt? }）のトーストの文言（purchase-grant-spec.md §7）。
+-- now = サーバー時刻（ブーストの残り）。知らないものは nil（出さない）
+function UiFormat.robuxGrantedText(info: { [string]: any }, now: number): string?
+	local kind = info.kind
+	if kind == "pack" then
+		local product = ShopCatalog.getRobux(info.key)
+		local name = if product then product.displayName else "ZENIIパック"
+		return `{name} を受け取りました！ +{UiFormat.number(tonumber(info.zenii) or 0)} ZENII`
+	elseif kind == "boost" then
+		local remaining = (tonumber(info.boostExpiresAt) or now) - now
+		return `30分ZENIIブーストを受け取りました！（残り {UiFormat.duration(remaining)}）`
+	elseif kind == "pass" then
+		if info.key == "neon_set" then
+			return "ネオンスキンセットを購入しました！スキンタブで装備できます"
+		end
+		local product = ShopCatalog.getRobux(info.key)
+		if product then
+			return `{product.displayName} を購入しました！`
+		end
+	end
+	return nil
+end
 
 -- insufficient のときだけ shortfall（不足分）を使う
 function UiFormat.codeText(code: any, shortfall: number?): string

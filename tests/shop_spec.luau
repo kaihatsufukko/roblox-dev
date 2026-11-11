@@ -54,7 +54,7 @@ return function()
 			count += 1
 		end
 		check("all prices match spec", bad == "", bad)
-		eq("entry count", count, 25)
+		eq("entry count (25 ZENII items + 5 neon skins)", count, 30)
 		local sum = 0
 		for _, e in ShopCatalog.Entries do
 			sum += e.priceCoins
@@ -78,7 +78,7 @@ return function()
 		end
 		check("ids unique and short", unique)
 		local ball = ShopCatalog.list("Skin", "Ball")
-		check("list sorted cheapest first", #ball == 3 and ball[1].id == "skin_ball_melon" and ball[3].id == "skin_ball_planet")
+		check("list sorted cheapest first, neon last", #ball == 4 and ball[1].id == "skin_ball_melon" and ball[3].id == "skin_ball_planet" and ball[4].id == "skin_ball_neonnight")
 		eq("landing list starts with free dust", ShopCatalog.list("Landing")[1].id, "land_dust")
 		check("get non-string", ShopCatalog.get(5) == nil and ShopCatalog.get(nil) == nil)
 		eq("5 tabs", #ShopCatalog.Tabs, 5)
@@ -102,7 +102,8 @@ return function()
 		check("all robux ids are placeholders (0)", allPlaceholder)
 		check("placeholder -> not for sale", not ShopLogic.isRobuxForSale(ShopCatalog.getRobux("double_pass") :: any))
 		check("real id + grant -> for sale", ShopLogic.isRobuxForSale(ShopCatalog.getRobux("boost_30m") :: any, 123))
-		check("no grant handler -> not for sale even with real id", not ShopLogic.isRobuxForSale(ShopCatalog.getRobux("pack_s") :: any, 123))
+		check("no grant handler (neon_set, 未決#8) -> not for sale even with real id", not ShopLogic.isRobuxForSale(ShopCatalog.getRobux("neon_set") :: any, 123))
+		check("pack + real id -> for sale", ShopLogic.isRobuxForSale(ShopCatalog.getRobux("pack_s") :: any, 123))
 		-- 強さ・有利と読める文言を出さない（ui-spec.md §8.6 #52）
 		local wordsOk = true
 		for _, p in ShopCatalog.RobuxProducts do
@@ -275,7 +276,8 @@ return function()
 		local cfgCtx = ctx()
 		cfgCtx.productId = nil -- GameConfig の値（0）を使う
 		eq("config placeholder", ShopLogic.robuxPromptCode("boost_30m", cfgCtx), "not_for_sale")
-		eq("pack has no grant", ShopLogic.robuxPromptCode("pack_s", ctx()), "not_for_sale")
+		eq("pack with real id -> ok", ShopLogic.robuxPromptCode("pack_s", ctx()), "ok")
+		eq("pack when cannot save", ShopLogic.robuxPromptCode("pack_s", ctx({ dataStatus = "MemoryOnly", canSave = false })), "not_for_sale")
 		eq("pass owned", ShopLogic.robuxPromptCode("double_pass", ctx({ doublePass = "Owned" })), "already_owned")
 		eq("pass unknown", ShopLogic.robuxPromptCode("double_pass", ctx({ doublePass = "Unknown" })), "checking")
 		eq("boost for pass owner", ShopLogic.robuxPromptCode("boost_30m", ctx({ doublePass = "Owned", canPromptBoost = false })), "has_double_pass")

@@ -263,6 +263,9 @@ GameConfig.Monetization = {
 	PackLargeProductId = 0, -- ZENIIパック（大）4,000 ZENII（Developer Product 299 R$）
 	NeonSetPassId = 0, -- ネオンスキンセット（Game Pass 199 R$）
 	LimitedSkinPassIds = {} :: { [string]: number }, -- 単品限定スキン（Game Pass 75 R$）。skinId -> ID（中身は未決 ui-spec.md §9 #5）
+	-- （仮）ProcessReceipt でデータの読み込み（Loading / WaitingLock）を待つ上限（秒）。
+	-- ロック待ちの上限 Data.LockWaitMax（330）より少し長くする（purchase-grant-spec.md §2.3）
+	ReceiptDataWaitMax = 360,
 }
 
 -- ショップ（ui-spec.md §2）。価格は ShopCatalog（economy-and-shop.md の確定値）

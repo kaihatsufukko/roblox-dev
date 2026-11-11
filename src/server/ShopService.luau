@@ -51,8 +51,9 @@ local function phaseOk(): boolean
 	return ShopLogic.isShopPhase(Shared:GetAttribute("RoundPhase"))
 end
 
+-- Game Pass の所持（Owned のときだけ true。所持は保存データではなく MonetizationService のキャッシュ）
 local function passesOf(player: Player): { [string]: boolean }
-	return { double_pass = MonetizationService.passState(player) == "Owned" }
+	return ShopLogic.passesFromStates(MonetizationService.passStates(player))
 end
 
 -- 所持・装備をクライアントに送る（データが使えないときは送らない）
@@ -96,7 +97,9 @@ local function onPurchase(player: Player, itemId: any): Reply
 	if not profile then
 		return fail(ShopLogic.dataCode(SessionDataService.status(player)))
 	end
-	if busy[player] then
+	-- Robux の購入（ZENIIパック）を付与して保存の結果を待っている間も断る（保存失敗の取り消しで残高が合わなくなるため。
+	-- purchase-grant-spec.md §2.4）
+	if busy[player] or MonetizationService.isGranting(player) then
 		return fail("busy")
 	end
 	busy[player] = true
@@ -138,7 +141,9 @@ local function onEquip(player: Player, itemId: any, equip: any): Reply
 	end
 	busy[player] = true
 	local wantEquip = equip ~= false
-	local ok, code, entry = ShopLogic.canEquip(profile, itemId, wantEquip)
+	-- Game Pass の物（ネオンスキン）は所持のキャッシュだけを見る（待たない。Unknown なら "checking" で、裏で確認し直す）
+	local states = MonetizationService.passStates(player)
+	local ok, code, entry = ShopLogic.canEquip(profile, itemId, wantEquip, states)
 	local reply: Reply
 	local applied, changed = false, false
 	if ok and entry then
@@ -149,7 +154,7 @@ local function onEquip(player: Player, itemId: any, equip: any): Reply
 		if changed then
 			DataService.markDirty(player)
 		end
-		reply = { ok = true, code = "ok", itemId = entry.id, equipped = ShopLogic.equippedState(profile) }
+		reply = { ok = true, code = "ok", itemId = entry.id, equipped = ShopLogic.equippedState(profile, ShopLogic.passesFromStates(states)) }
 	else
 		reply = fail(if ok then ShopLogic.dataCode(SessionDataService.status(player)) else code, { itemId = itemId })
 	end
@@ -163,13 +168,19 @@ local function onPromptRobux(player: Player, key: any): Reply
 		RemoteGuard.reject(player, "ShopPromptRobux", "bad_request")
 		return fail("bad_request")
 	end
+	-- 2倍パス以外の Game Pass（ネオンスキンセット）: Owned → true、NotOwned → false、Unknown → nil（"checking"）
+	local ownsPass: boolean? = nil
+	if product.kind == "GamePass" and product.key ~= "double_pass" then
+		local s = MonetizationService.passStateFor(player, product.key)
+		ownsPass = if s == "Owned" then true elseif s == "NotOwned" then false else nil
+	end
 	local code = ShopLogic.robuxPromptCode(key, {
 		phase = Shared:GetAttribute("RoundPhase"),
 		dataStatus = SessionDataService.status(player),
 		canSave = DataService.canSave(player),
 		doublePass = MonetizationService.passState(player),
 		canPromptBoost = MonetizationService.canPromptBoost(player),
-		ownsPass = nil, -- 2倍パス以外の Game Pass は付与処理が未実装（granted = false）なので、ここまで来ない
+		ownsPass = ownsPass,
 	})
 	if code ~= "ok" then
 		return fail(code)
@@ -221,6 +232,11 @@ function ShopService.start()
 	end)
 	MonetizationService.onPassChanged(function(player)
 		ShopService.pushProfile(player, "robux")
+	end)
+	MonetizationService.onRobuxGranted(function(player, info)
+		if info.kind ~= "pass" then -- Game Pass は onPassChanged で送る
+			ShopService.pushProfile(player, "robux")
+		end
 	end)
 end
 

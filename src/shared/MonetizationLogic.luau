@@ -1,9 +1,12 @@
 --!strict
--- ZENII 2倍パス・30分ブーストの純粋な判定（economy-and-shop.md §3.4）。純Luau（Roblox API不使用）。
--- 倍率は ZENII の支給額だけ（RewardLogic.compute の hasDoublePass / boostActive）。点数・順位には使わない。
+-- ZENII 2倍パス・30分ブースト・ZENIIパック・Game Pass の所持の純粋な判定（economy-and-shop.md §3.4、purchase-grant-spec.md）。
+-- 純Luau（Roblox API不使用）。
+-- 倍率は ZENII のラウンド報酬だけ（RewardLogic.compute の hasDoublePass / boostActive）。点数・順位には使わない。
+-- ZENIIパックには倍率もプライベートサーバーの係数もかけない（applyPackPurchase）。
 
 local GameConfig = require("./GameConfig")
 local ProfileLogic = require("./ProfileLogic")
+local ShopCatalog = require("./ShopCatalog")
 
 local MonetizationLogic = {}
 
@@ -95,36 +98,125 @@ local function isValidPurchaseId(v: any): boolean
 	return type(v) == "string" and #v > 0 and #v <= ProfileLogic.PurchaseIdMaxLength
 end
 
+MonetizationLogic.isValidPurchaseId = isValidPurchaseId
+
+-- ProcessReceipt で扱う Developer Product（purchase-grant-spec.md §10.1）
+--   kind "boost": 30分ブースト（延長）
+--   kind "pack" : ZENIIパック（zenii を足す。量は ShopCatalog.RobuxProducts の zenii だけを使う）
+export type ProductKind = "boost" | "pack"
+export type Product = { kind: ProductKind, key: string, zenii: number? }
+export type ProductTable = { [number]: Product }
+
+-- 商品 ID -> 商品 の表を作る。ShopCatalog.RobuxProducts の Developer Product のうち、付与処理がある（granted）ものだけ。
+-- 仮 ID（0）は入れない（その ID のレシートは "unknown_product"）。同じ本物の ID が2つの商品にあったらエラー（設定ミス）。
+-- ids: キー -> ID の差し替え（テスト用。nil なら GameConfig.Monetization の値 = product.idOf()）
+function MonetizationLogic.productTable(ids: { [string]: any }?): ProductTable
+	local out: ProductTable = {}
+	for _, p in ShopCatalog.RobuxProducts do
+		if p.kind ~= "Product" or not p.granted then
+			continue
+		end
+		local id = if ids and ids[p.key] ~= nil then ids[p.key] else p.idOf()
+		if not MonetizationLogic.isRealId(id) then
+			continue
+		end
+		if out[id] ~= nil then
+			error(`同じ商品 ID {id} が {out[id].key} と {p.key} に入っています`)
+		end
+		local kind: ProductKind
+		if p.group == "Boost" then
+			kind = "boost"
+		elseif p.group == "Pack" then
+			kind = "pack"
+			assert(type(p.zenii) == "number" and p.zenii >= 1 and math.floor(p.zenii) == p.zenii, `{p.key} の zenii が正しくない`)
+		else
+			error(`{p.key} の付与のしかたが決まっていません（group {p.group}）`)
+		end
+		out[id] = { kind = kind, key = p.key, zenii = p.zenii }
+	end
+	return out
+end
+
+-- 前からある呼び方（5つ目の引数に 30分ブーストの ID を数値で渡す）を表に直す
+local function toProducts(products: any): ProductTable
+	if products == nil then
+		return MonetizationLogic.productTable()
+	elseif type(products) == "number" then
+		return MonetizationLogic.productTable({ boost_30m = products })
+	end
+	return products :: ProductTable
+end
+
 -- ProcessReceipt でどうするか（2倍パスの所持は見ない: 所持者の購入も断らず付与する）
 --   "AlreadyGranted": この PurchaseId は付与済み（保存済みのプロフィールにある）-> PurchaseGranted
 --   "Apply"         : 付与して保存する。保存が成功したら PurchaseGranted
 --   "Retry"         : NotProcessedYet（reason: "bad_purchase_id" / "unknown_product" / "not_loaded"）
+-- 3つ目の戻り値 = どの商品か（"unknown_product" 以外）。
+-- products: productTable() の表（nil なら GameConfig から作る）。数値なら 30分ブーストの ID（前からある呼び方）
 export type ReceiptAction = "AlreadyGranted" | "Apply" | "Retry"
 function MonetizationLogic.receiptAction(
 	productId: any,
 	purchaseId: any,
 	profile: ProfileLogic.Profile?,
 	canSave: boolean,
-	boostProductId: any?
-): (ReceiptAction, string?)
+	products: (ProductTable | number)?
+): (ReceiptAction, string?, Product?)
 	if not isValidPurchaseId(purchaseId) then
-		return "Retry", "bad_purchase_id"
+		return "Retry", "bad_purchase_id", nil
 	end
-	local boostId = if boostProductId == nil then GameConfig.Monetization.BoostProductId else boostProductId
-	if not MonetizationLogic.isRealId(boostId) or productId ~= boostId then
-		return "Retry", "unknown_product"
+	local product = if MonetizationLogic.isRealId(productId) then toProducts(products)[productId] else nil
+	if product == nil then
+		return "Retry", "unknown_product", nil
 	end
 	if profile == nil or not canSave then
-		return "Retry", "not_loaded"
+		return "Retry", "not_loaded", product
 	end
 	if MonetizationLogic.hasPurchase(profile, purchaseId) then
-		return "AlreadyGranted", nil
+		return "AlreadyGranted", nil, product
 	end
-	return "Apply", nil
+	return "Apply", nil, product
 end
 
--- 取り消し用の情報（applyBoostPurchase が返す）
+-- ProcessReceipt でデータの読み込みを待つか（purchase-grant-spec.md §2.3）
+--   "wait"   : nil / Loading / WaitingLock で、まだ maxWait 秒たっていない
+--   "go"     : Loaded（保存できる）
+--   "give_up": 上限を過ぎた・Failed / Lost / Released / MemoryOnly（このサーバーでは保存できない）-> NotProcessedYet
+export type WaitDecision = "wait" | "go" | "give_up"
+function MonetizationLogic.receiptWaitDecision(status: any, waited: number, maxWait: number?): WaitDecision
+	if status == "Loaded" then
+		return "go"
+	end
+	if status == nil or status == "Loading" or status == "WaitingLock" then
+		local limit = maxWait or GameConfig.Monetization.ReceiptDataWaitMax
+		return if waited < limit then "wait" else "give_up"
+	end
+	return "give_up"
+end
+
+-- 取り消し用の情報（applyBoostPurchase / applyPackPurchase が返す）。
+-- added = ブーストは延びた秒数、パックは足した ZENII。どちらの取り消しかは呼ぶ側が商品の種類で決める
 export type PurchaseUndo = { purchaseId: string, added: number, dropped: { string } }
+
+-- PurchaseId を記録する（上限を超えたら古いものから捨てる）。捨てたものを返す
+local function recordPurchaseId(profile: ProfileLogic.Profile, purchaseId: string): { string }
+	table.insert(profile.purchaseIds, purchaseId)
+	local dropped = {}
+	while #profile.purchaseIds > ProfileLogic.PurchaseIdsMax do
+		table.insert(dropped, table.remove(profile.purchaseIds, 1) :: string)
+	end
+	return dropped
+end
+
+-- 記録した PurchaseId を消し、捨てたものを先頭に戻す
+local function unrecordPurchaseId(profile: ProfileLogic.Profile, undo: PurchaseUndo)
+	local i = table.find(profile.purchaseIds, undo.purchaseId)
+	if i then
+		table.remove(profile.purchaseIds, i)
+	end
+	for k = #undo.dropped, 1, -1 do
+		table.insert(profile.purchaseIds, 1, undo.dropped[k])
+	end
+end
 
 -- ブーストの延長と PurchaseId の記録を同時に行う（上限を超えたら古い PurchaseId から捨てる）。
 -- 新しい期限と、保存に失敗したときの取り消し用の情報を返す
@@ -136,24 +228,39 @@ function MonetizationLogic.applyBoostPurchase(
 ): (number, PurchaseUndo)
 	local before = profile.boostExpiresAt
 	local expires = MonetizationLogic.extendBoost(profile, now, seconds)
-	table.insert(profile.purchaseIds, purchaseId)
-	local dropped = {}
-	while #profile.purchaseIds > ProfileLogic.PurchaseIdsMax do
-		table.insert(dropped, table.remove(profile.purchaseIds, 1) :: string)
-	end
+	local dropped = recordPurchaseId(profile, purchaseId)
 	return expires, { purchaseId = purchaseId, added = expires - before, dropped = dropped }
 end
 
 -- applyBoostPurchase を取り消す（保存に失敗したとき）。延長分を戻し、PurchaseId を消し、捨てたものを先頭に戻す
 function MonetizationLogic.undoBoostPurchase(profile: ProfileLogic.Profile, undo: PurchaseUndo)
 	profile.boostExpiresAt = math.max(0, profile.boostExpiresAt - undo.added)
-	local i = table.find(profile.purchaseIds, undo.purchaseId)
-	if i then
-		table.remove(profile.purchaseIds, i)
+	unrecordPurchaseId(profile, undo)
+end
+
+-- ZENIIパックの付与と PurchaseId の記録を同時に行う（purchase-grant-spec.md §3.3）。新しい残高と取り消し用の情報を返す。
+-- 倍率（2倍パス・ブースト）・プライベートサーバーの係数はかけない。初勝利・recentRewards・roundsPlayed も変えない
+-- （「あと約Nラウンド」の平均はラウンド報酬だけで計算する）。amount は 1 以上の整数だけ（設定ミスで変な量を渡さない）
+function MonetizationLogic.applyPackPurchase(
+	profile: ProfileLogic.Profile,
+	purchaseId: string,
+	amount: number
+): (number, PurchaseUndo)
+	if type(amount) ~= "number" or amount ~= amount or amount < 1 or amount == math.huge or math.floor(amount) ~= amount then
+		error(`パックの量が正しくない: {tostring(amount)}`)
 	end
-	for k = #undo.dropped, 1, -1 do
-		table.insert(profile.purchaseIds, 1, undo.dropped[k])
-	end
+	profile.zenii += amount
+	local dropped = recordPurchaseId(profile, purchaseId)
+	return profile.zenii, { purchaseId = purchaseId, added = amount, dropped = dropped }
+end
+
+-- applyPackPurchase を取り消す（保存に失敗したとき）。足した量だけ引く（間にラウンド報酬・差額が足されていても正しい）。
+-- 0 未満にはしない（なりそうなら 0 で止めて false を返す。呼ぶ側でログ）。PurchaseId を消し、捨てたものを先頭に戻す
+function MonetizationLogic.undoPackPurchase(profile: ProfileLogic.Profile, undo: PurchaseUndo): boolean
+	local clean = profile.zenii >= undo.added
+	profile.zenii = math.max(0, profile.zenii - undo.added)
+	unrecordPurchaseId(profile, undo)
+	return clean
 end
 
 -- RewardLogic に渡す倍率フラグ

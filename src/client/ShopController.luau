@@ -81,6 +81,13 @@ end
 -- 表示の状態
 ---------------------------------------------------------------------------
 
+-- Game Pass の所持の属性（MonetizationService が書く）
+local PASS_ATTR: { [string]: string } = { double_pass = "DoublePassState", neon_set = "NeonSetState" }
+local function passStateOf(key: string?): string?
+	local attr = if key then PASS_ATTR[key] else nil
+	return if attr then player:GetAttribute(attr) :: string? else nil
+end
+
 local function itemState(entry: ShopCatalog.ShopEntry): ShopLogic.ItemCardState
 	local view = ShopState.view
 	return ShopLogic.itemCardState(
@@ -89,7 +96,8 @@ local function itemState(entry: ShopCatalog.ShopEntry): ShopLogic.ItemCardState
 		if view then view.equipped else nil,
 		ShopState.zenii(),
 		ShopState.dataUsable() and view ~= nil,
-		processing and processingId == entry.id
+		processing and processingId == entry.id,
+		passStateOf(entry.pass)
 	)
 end
 
@@ -97,16 +105,19 @@ end
 type RobuxUi = { tag: string?, button: string?, enabled: boolean, color: Color3, timer: boolean }
 local function robuxUi(product: ShopCatalog.RobuxProduct): RobuxUi
 	local price = UiFormat.robux(product.priceRobux)
-	if not ShopLogic.isRobuxForSale(product) then
+	-- Game Pass は passCardState が「購入済み」を「準備中」より先に見る（持っている人には購入済みと出す）
+	if product.kind ~= "GamePass" and not ShopLogic.isRobuxForSale(product) then
 		return { tag = "準備中", button = "準備中", enabled = false, color = C.Disabled, timer = false }
 	end
 	if processing and processingId == product.key then
 		return { tag = if robuxWaiting then "反映中…" else nil, button = "…", enabled = false, color = C.Disabled, timer = false }
 	end
-	if product.key == "double_pass" then
-		local s = ShopLogic.doublePassCardState(passState(), ShopState.dataStatus())
+	if product.kind == "GamePass" then
+		local s = ShopLogic.passCardState(product.key, passStateOf(product.key), ShopState.dataStatus())
 		if s == "Purchased" then
 			return { tag = "購入済み（ずっと有効）", button = nil, enabled = false, color = C.Disabled, timer = false }
+		elseif s == "Preparing" then
+			return { tag = "準備中", button = "準備中", enabled = false, color = C.Disabled, timer = false }
 		elseif s == "Unavailable" then
 			return { tag = nil, button = "使えません", enabled = false, color = C.Disabled, timer = false }
 		elseif s == "Checking" then
@@ -228,6 +239,8 @@ local function sendEquip(entry: ShopCatalog.ShopEntry, equip: boolean)
 			UiUtil.toast(UiFormat.NetworkError, "info")
 		elseif reply.ok then
 			UiUtil.toast(if equip then `{entry.displayName} を装備しました` else `{entry.displayName} をはずしました`, "equip")
+		elseif reply.code == "checking" then
+			UiUtil.toast(UiFormat.EquipChecking, "info")
 		else
 			UiUtil.toast(UiFormat.codeText(reply.code), if reply.code == "data_failed" then "error" else "info")
 		end
@@ -235,35 +248,65 @@ local function sendEquip(entry: ShopCatalog.ShopEntry, equip: boolean)
 	end)
 end
 
--- Robux 商品の反映を待つ（購入画面で「買う」を押した後）
+-- RobuxGranted（サーバーが「何を渡したか」を送る。purchase-grant-spec.md §7・§8.1）のトースト。
+-- Countdown / Playing 中に届いたものは、ラウンドの外（Results など）になるまで出さずに待つ
+local grantQueue: { string } = {}
+local lastGrantedKey: string? = nil
+local lastGrantedAt = -math.huge
+
+local function inRound(): boolean
+	local ph = phase()
+	return ph == "Countdown" or ph == "Playing"
+end
+
+local function flushGrantToasts()
+	if inRound() then
+		return
+	end
+	local text = table.remove(grantQueue, 1)
+	if text then
+		UiUtil.toast(text, "robux")
+		if #grantQueue > 0 then
+			task.delay(2.6, flushGrantToasts) -- 同時に1つ
+		end
+	end
+end
+
+local function onRobuxGranted(info: any)
+	if type(info) ~= "table" or type(info.key) ~= "string" then
+		return
+	end
+	local text = UiFormat.robuxGrantedText(info, Workspace:GetServerTimeNow())
+	lastGrantedKey = info.key
+	lastGrantedAt = os.clock()
+	if text then
+		table.insert(grantQueue, text)
+		if #grantQueue == 1 then
+			flushGrantToasts()
+		end
+	end
+end
+
+-- Robux 商品の反映を待つ（購入画面で「買う」を押した後）。届いたらトーストは onRobuxGranted が出す
 local function waitRobuxApplied(key: string)
 	local token = requestToken
+	local startedAt = os.clock()
 	robuxWaiting = { key = key, token = token }
 	render()
-	local applied = false
-	local conns: { RBXScriptConnection } = {}
-	local function onApplied()
-		applied = true
+	local function applied(): boolean
+		return lastGrantedKey == key and lastGrantedAt >= startedAt
 	end
-	for _, attr in { "Zenii", "BoostExpiresAt", "HasDoublePass" } do
-		table.insert(conns, player:GetAttributeChangedSignal(attr):Connect(onApplied))
-	end
-	table.insert(conns, (Shared:WaitForChild("ProfileUpdated") :: RemoteEvent).OnClientEvent:Connect(function(v)
-		if type(v) == "table" and v.reason == "robux" then
-			onApplied()
-		end
-	end))
 	local deadline = os.clock() + GameConfig.Shop.ReplyTimeout
-	while not applied and os.clock() < deadline and token == requestToken do
+	while not applied() and os.clock() < deadline and token == requestToken do
 		task.wait(0.1)
-	end
-	for _, c in conns do
-		c:Disconnect()
 	end
 	if token ~= requestToken then
 		return
 	end
-	UiUtil.toast(if applied then "購入しました！" else UiFormat.RobuxSlow, if applied then "robux" else "info")
+	if not applied() then
+		local product = ShopCatalog.getRobux(key)
+		UiUtil.toast(if product and product.kind == "GamePass" then UiFormat.RobuxSlowPass else UiFormat.RobuxSlow, "info")
+	end
 	setProcessing(false)
 end
 
@@ -471,6 +514,13 @@ end
 local function priceRow(parent: Instance, entry: ShopCatalog.ShopEntry, short: boolean, order: number)
 	local f, amount = UiUtil.coinAmount("Price", parent, textSize(26, 24), if short then C.Short else C.Ink)
 	f.LayoutOrder = order
+	if entry.pass ~= nil then
+		-- Game Pass の物は ZENII の値段がない（priceCoins = 0 でも「無料」ではない）
+		local product = ShopCatalog.getRobux(entry.pass)
+		amount.Text = if product then product.displayName else "限定"
+		amount.Font = UiUtil.Font
+		return
+	end
 	amount.Text = if entry.priceCoins > 0 then UiFormat.number(entry.priceCoins) else "無料"
 	amount.Font = if entry.priceCoins > 0 then UiUtil.NumberFont else UiUtil.Font
 end
@@ -524,6 +574,12 @@ local function itemCard(parent: Instance, entry: ShopCatalog.ShopEntry, order: n
 	elseif state == "Unavailable" then
 		UiUtil.icon("icon_lock", stateRow, UDim2.fromOffset(24, 24), nil, C.Ink).LayoutOrder = 1
 		tag(stateRow, "使えません", C.Disabled, C.Ink, 2)
+	elseif state == "Limited" then
+		tag(stateRow, "限定", C.Limited, C.Text, 1)
+	elseif state == "Checking" then
+		tag(stateRow, "確認中…", C.Disabled, C.Ink, 1)
+	elseif state == "Preparing" then
+		tag(stateRow, "準備中", C.Disabled, C.Ink, 1)
 	end
 	card.Activated:Connect(function()
 		select({ kind = "item", entry = entry })
@@ -728,6 +784,21 @@ local function renderDetail()
 					sendPurchase(entry)
 				end
 			end)
+		elseif state == "Limited" then
+			-- ネオンスキン（未所持）: セットに入っている、と案内してセットのカードへ
+			local product = ShopCatalog.getRobux(entry.pass or "")
+			detailLine(`{if product then product.displayName else "セット"}に入っています`, 21, 5)
+			mainButton("セットを見る", C.Limited, product ~= nil, 6, function()
+				if product then
+					currentTab = "Robux"
+					listFrame.CanvasPosition = Vector2.zero
+					select({ kind = "robux", product = product })
+				end
+			end)
+		elseif state == "Checking" then
+			mainButton("確認中…", C.Disabled, false, 6, function() end)
+		elseif state == "Preparing" then
+			mainButton("準備中", C.Disabled, false, 6, function() end)
 		else -- Short
 			mainButton("ZENII が足りません", C.Disabled, false, 6, function() end)
 			local shortfall = entry.priceCoins - (ShopState.zenii() or 0)
@@ -1129,7 +1200,11 @@ function ShopController.start()
 	ShopState.onChanged(function()
 		render()
 	end)
-	for _, attr in { "Zenii", "DataStatus", "DoublePassState", "HasDoublePass", "CanBuyBoost", "BoostExpiresAt" } do
+	task.spawn(function()
+		local granted = Shared:WaitForChild("RobuxGranted") :: RemoteEvent
+		granted.OnClientEvent:Connect(onRobuxGranted)
+	end)
+	for _, attr in { "Zenii", "DataStatus", "DoublePassState", "HasDoublePass", "CanBuyBoost", "BoostExpiresAt", "NeonSetState" } do
 		player:GetAttributeChangedSignal(attr):Connect(function()
 			if attr == "Zenii" or attr == "DataStatus" then
 				updateHudZenii()
@@ -1141,6 +1216,7 @@ function ShopController.start()
 	end
 	Shared:GetAttributeChangedSignal("RoundPhase"):Connect(function()
 		updateHudVisibility()
+		flushGrantToasts() -- ラウンド中に届いた購入のトースト
 		if not ShopLogic.isShopPhase(phase()) then
 			ShopController.close() -- Countdown / Playing: 確認ダイアログも閉じる（購入は送らない）
 		end

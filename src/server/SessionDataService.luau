@@ -112,21 +112,8 @@ function SessionDataService.settlePendingPassBonus(player: Player, state: Moneti
 	return granted, changed
 end
 
--- 30分ブーストの購入を付与する（延長＋PurchaseId の記録）。取り消し用の情報を返す。
--- プロフィールが使えないときは nil。保存と結果の判定は呼ぶ側（MonetizationService.processReceipt）
-function SessionDataService.applyBoostPurchase(
-	player: Player,
-	purchaseId: string,
-	now: number
-): MonetizationLogic.PurchaseUndo?
-	local profile = SessionDataService.get(player)
-	if not profile then
-		return nil
-	end
-	local expires, undo = MonetizationLogic.applyBoostPurchase(profile, purchaseId, now)
-	player:SetAttribute("BoostExpiresAt", expires)
-	return undo
-end
+-- Robux の Developer Product（30分ブースト・ZENIIパック）の付与と取り消しは ReceiptFlow が get() の表に直接行い、
+-- 属性（Zenii / BoostExpiresAt）は保存が成功してから MonetizationService が更新する（purchase-grant-spec.md §2.6）
 
 -- ZENII での購入を反映する（判定は ShopService が ShopLogic.canPurchase で済ませておく）。新しい残高。
 -- プロフィールが使えないときは nil（何もしない）
@@ -147,19 +134,6 @@ function SessionDataService.applyEquip(player: Player, entry: ShopCatalog.ShopEn
 		return false, false
 	end
 	return true, ShopLogic.applyEquip(profile, entry, equip)
-end
-
--- applyBoostPurchase の取り消し（保存に失敗したとき）
-function SessionDataService.undoBoostPurchase(player: Player, undo: MonetizationLogic.PurchaseUndo)
-	local entry = entries[player]
-	local profile = if entry then entry.profile else nil
-	if not profile then
-		return
-	end
-	MonetizationLogic.undoBoostPurchase(profile, undo)
-	if player.Parent then
-		player:SetAttribute("BoostExpiresAt", profile.boostExpiresAt)
-	end
 end
 
 return SessionDataService
