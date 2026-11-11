@@ -105,7 +105,11 @@ local function show(payload: any)
 
 	local r = payload.reward
 	if type(r) == "table" and r.unavailable == true then
-		rewardLabel.Text = "データを読み込めませんでした。少し待ってから入り直してください"
+		if r.dataStatus == "Loading" or r.dataStatus == "WaitingLock" then
+			rewardLabel.Text = "データを読み込み中のため、今回の報酬はありません（自動で読み込みます）"
+		else
+			rewardLabel.Text = "データを読み込めませんでした。少し待ってから入り直してください"
+		end
 		totalLabel.Text = ""
 	elseif type(r) == "table" then
 		local parts = { `参加 +{r.participation}`, `順位 +{r.rank}`, `スコア +{r.score}` }
@@ -118,6 +122,9 @@ local function show(payload: any)
 		local mult = tonumber(r.multiplier) or 1
 		if mult > 1 then
 			table.insert(parts, `ZENII ×{mult}`)
+		end
+		if r.passUnknown == true and mult <= 1 then
+			table.insert(parts, "（2倍パスを確認できなかったため今回は倍率なし）")
 		end
 		rewardLabel.Text = table.concat(parts, "   ")
 		countUp(totalLabel, "合計 +", tonumber(r.total) or 0, ` ZENII    所持 {r.balance}`)

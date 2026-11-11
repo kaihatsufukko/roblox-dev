@@ -100,4 +100,17 @@ return function()
 		check("NaN position flagged", MovementLogic.observe(t, at(0 / 0), 2 * DT, WALK, false))
 		check("not trusted after NaN", not MovementLogic.isTrusted(t, 2 * DT))
 	end
+
+	H.section("MovementLogic.isPlayerDriven（放置判定）")
+	do
+		local t = MovementLogic.newTracker()
+		check("fresh tracker counts", MovementLogic.isPlayerDriven(t, 10))
+		MovementLogic.exempt(t, 10, cfg.TeleportExempt)
+		check("server teleport not counted", not MovementLogic.isPlayerDriven(t, 10 + cfg.TeleportExempt / 2))
+		check("counted after exempt", MovementLogic.isPlayerDriven(t, 10 + cfg.TeleportExempt))
+		local u = MovementLogic.newTracker()
+		MovementLogic.observe(u, at(0), 0, WALK, false)
+		MovementLogic.observe(u, at(80), DT, WALK, false)
+		check("suspicious move not counted", not MovementLogic.isPlayerDriven(u, DT))
+	end
 end

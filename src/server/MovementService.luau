@@ -94,6 +94,12 @@ function MovementService.verify(player: Player): boolean
 	return e == nil or MovementLogic.isTrusted(e.tracker, now)
 end
 
+-- 今の移動を本人の操作として数えてよいか（放置判定用。サーバーのテレポート直後・怪しい移動の直後は false）
+function MovementService.isPlayerDriven(player: Player): boolean
+	local e = entries[player]
+	return e ~= nil and MovementLogic.isPlayerDriven(e.tracker, os.clock())
+end
+
 local warned: { [Player]: number } = {}
 
 function MovementService.start()

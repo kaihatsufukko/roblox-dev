@@ -237,6 +237,10 @@ GameConfig.Data = {
 	RetryMaxDelay = 8, -- 待ちの上限（秒）
 	AutoSaveInterval = 120, -- 定期オートセーブ（秒）
 	SessionLockTimeout = 300, -- 他サーバーのロックがこの秒数更新されていなければ古いとみなして引き継ぐ
+	-- MaxAttempts 回やってもほかのサーバーのロックが残っていたら、裏で LockWaitInterval 秒ごとに読み込みを続ける
+	-- （その間 DataStatus = "WaitingLock"。報酬・購入は止める）。LockWaitMax 秒たっても取れなければ Failed
+	LockWaitInterval = 15,
+	LockWaitMax = 330, -- SessionLockTimeout + 余裕（ロックが自然に古くなるまで待てるように）
 	CloseTimeout = 25, -- BindToClose で全員の保存を待つ上限（Roblox の猶予は 30 秒）
 }
 

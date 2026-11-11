@@ -6,7 +6,7 @@
 -- Player の属性（表示用）:
 --   Zenii          所持 ZENII
 --   BoostExpiresAt 30分ブーストの期限（os.time。0 = なし）
---   DataStatus     DataLogic.Status（"Failed" / "Lost" なら再接続を促す）
+--   DataStatus     DataLogic.Status（"Failed" / "Lost" なら再接続を促す。"WaitingLock" は自動で読み込むまで待つ）
 
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 

@@ -159,7 +159,7 @@ local function onChargeStart(player: Player)
 		return
 	end
 	ThrowLogic.beginCharge(state, os.clock())
-	fireCallbacks(player)
+	-- 放置判定の「入力あり」にはしない（Remote を送るだけでかわせるため。監査 2-5）。実際に投げたときだけ
 end
 
 local function onRelease(player: Player, direction: any)
@@ -305,7 +305,8 @@ function ThrowService.setGate(gate: (Player) -> boolean)
 	throwGate = gate
 end
 
--- 入力（チャージ開始・投げた）があったとき。放置判定に使う
+-- 実際に投げた（サーバーで投げ物を出した）とき。放置判定に使う。
+-- チャージ開始（ThrowChargeStart）では呼ばない（Remote だけで放置判定をかわせないように）
 function ThrowService.onInput(callback: (Player) -> ())
 	table.insert(inputCallbacks, callback)
 end

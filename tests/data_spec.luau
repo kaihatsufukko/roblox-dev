@@ -157,14 +157,51 @@ return function()
 		check("no retry stale", not DataLogic.shouldRetry("stale", 1, 5))
 
 		check("save only when Loaded", DataLogic.canSave("Loaded"))
-		for _, st in { "Loading", "MemoryOnly", "Failed", "Lost", "Released" } do
+		for _, st in { "Loading", "WaitingLock", "MemoryOnly", "Failed", "Lost", "Released" } do
 			check(`no save when {st}`, not DataLogic.canSave(st :: DataLogic.Status))
 		end
 		check("use profile Loaded", DataLogic.canUseProfile("Loaded"))
 		check("use profile MemoryOnly (Studio)", DataLogic.canUseProfile("MemoryOnly"))
 		check("no rewards when Failed", not DataLogic.canUseProfile("Failed"))
 		check("no rewards when Loading", not DataLogic.canUseProfile("Loading"))
+		check("no rewards when WaitingLock", not DataLogic.canUseProfile("WaitingLock"))
 		check("no rewards when Lost", not DataLogic.canUseProfile("Lost"))
+	end
+
+	H.section("DataLogic ロック待ち（前のサーバーが落ちた直後。監査 2-6）")
+	do
+		local locked = { profile = {}, saveCount = 2, session = { jobId = OTHER, lockedAt = NOW - 100 } }
+		eq("lockRemaining", DataLogic.decideLoad(locked, JOB, NOW).lockRemaining, TIMEOUT - 100)
+
+		check("wait when locked", DataLogic.shouldWaitForLock("locked", true))
+		check("wait when error after locked", DataLogic.shouldWaitForLock("error", true))
+		check("no wait when only errors", not DataLogic.shouldWaitForLock("error", false))
+		check("no wait when corrupt", not DataLogic.shouldWaitForLock("corrupt", true))
+		check("no wait when too_new", not DataLogic.shouldWaitForLock("too_new", true))
+
+		eq("poll every interval", DataLogic.lockWaitDelay(0, 200, 15, 330), 15)
+		eq("retry right after lock expires", DataLogic.lockWaitDelay(0, 3, 15, 330), 4)
+		eq("unknown remaining -> interval", DataLogic.lockWaitDelay(30, nil, 15, 330), 15)
+		eq("clamped to remaining wait", DataLogic.lockWaitDelay(325, 200, 15, 330), 5)
+		eq("at least 1s", DataLogic.lockWaitDelay(0, 0, 15, 330), 1)
+		check("give up at limit", DataLogic.lockWaitDelay(330, 10, 15, 330) == nil)
+		check("give up on bad waited", DataLogic.lockWaitDelay(0 / 0, 10, 15, 330) == nil)
+
+		-- ロック待ちの上限は、落ちたサーバーのロックが古くなる（SessionLockTimeout）までを含む
+		local cfg = GameConfig.Data
+		check("LockWaitMax covers lock timeout", cfg.LockWaitMax >= cfg.SessionLockTimeout)
+		check("LockWaitInterval sane", cfg.LockWaitInterval >= 5 and cfg.LockWaitInterval <= 60)
+		-- 最悪でも上限までに何回読み込むか（DataStore の予算を食いすぎない）
+		local waited, calls = 0, 0
+		while true do
+			local d = DataLogic.lockWaitDelay(waited, TIMEOUT)
+			if d == nil then
+				break
+			end
+			waited += d
+			calls += 1
+		end
+		check("bounded polls", calls <= math.ceil(cfg.LockWaitMax / cfg.LockWaitInterval) + 1)
 	end
 
 	H.section("MonetizationLogic")

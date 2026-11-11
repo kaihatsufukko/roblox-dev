@@ -88,4 +88,10 @@ function MovementLogic.isTrusted(tracker: Tracker, now: number): boolean
 	return now >= tracker.flaggedUntil
 end
 
+-- 今の移動を本人の操作（放置判定の「入力あり」）として数えてよいか。
+-- サーバーのテレポート・リスポーン・パッド・ラグドール明けの直後（exempt 中）と、怪しい移動の直後は数えない
+function MovementLogic.isPlayerDriven(tracker: Tracker, now: number): boolean
+	return now >= tracker.exemptUntil and now >= tracker.flaggedUntil
+end
+
 return MovementLogic

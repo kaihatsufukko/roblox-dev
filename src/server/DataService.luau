@@ -3,6 +3,8 @@
 --
 -- 決まり:
 --   - 読み込みは UpdateAsync でセッションロックを取りながら行い、失敗したらリトライ（間隔を伸ばしながら最大 MaxAttempts 回）
+--   - それでもほかのサーバーのロックが残っていたら（前のサーバーが落ちた直後など）、DataStatus = "WaitingLock" にして
+--     裏で LockWaitInterval 秒ごとに読み込みを続ける。取れたら Loaded、LockWaitMax 秒たっても取れなければ Failed
 --   - 読み込みに失敗したプレイヤーは、セッション中ずっと保存しない（空のデータで本物を上書きしないため）。報酬・購入も止める
 --   - 書き込みは UpdateAsync。自分のロック＆読み込み後だれも書いていない（saveCount が同じ）ときだけ書く
 --     → ロックを失った／ほかのサーバーが書いたら、以後このサーバーでは保存しない（古いデータで上書きしない）
@@ -175,6 +177,8 @@ local function load(player: Player)
 
 	waitForPreviousSave(userId)
 	local attempt = 0
+	local sawLocked = false
+	local waitStartedAt: number? = nil -- ロック待ち（WaitingLock）に入った時刻
 	while player.Parent == Players and not closing do
 		attempt += 1
 		local result: DataLogic.LoadResult? = nil
@@ -201,11 +205,31 @@ local function load(player: Player)
 			return
 		end
 		local reason = if not ok then "error" else (if r then r.reason else "error")
-		warn(`[DataService] 読み込みに失敗 {userId}（{attempt}回目）: {reason} {err or ""}`)
-		if not DataLogic.shouldRetry(reason, attempt) then
+		if reason == "locked" then
+			sawLocked = true
+		end
+		if waitStartedAt == nil then
+			warn(`[DataService] 読み込みに失敗 {userId}（{attempt}回目）: {reason} {err or ""}`)
+			if DataLogic.shouldRetry(reason, attempt) then
+				task.wait(DataLogic.retryDelay(attempt))
+				continue
+			end
+			if not DataLogic.shouldWaitForLock(reason, sawLocked) then
+				break
+			end
+			-- 前のサーバーのロックが残っている（落ちた直後など）: 裏で読み込みを続ける（監査 2-6）
+			waitStartedAt = os.clock()
+			setStatus(player, state, "WaitingLock")
+		elseif not DataLogic.shouldWaitForLock(reason, sawLocked) then
+			warn(`[DataService] ロック待ち中の読み込みに失敗 {userId}: {reason} {err or ""}`)
+			break -- 壊れたデータなど、待っても直らない
+		end
+		local delay = DataLogic.lockWaitDelay(os.clock() - (waitStartedAt :: number), if r then r.lockRemaining else nil)
+		if delay == nil then
+			warn(`[DataService] ほかのサーバーのロックが外れないため読み込みをあきらめます {userId}`)
 			break
 		end
-		task.wait(DataLogic.retryDelay(attempt))
+		task.wait(delay)
 	end
 	-- 失敗: このセッションでは保存しない・報酬も購入も止める
 	state.status = "Failed"

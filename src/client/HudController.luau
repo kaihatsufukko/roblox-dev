@@ -463,10 +463,14 @@ function HudController.start()
 	local fx = Shared:WaitForChild("GameFx") :: RemoteEvent
 	fx.OnClientEvent:Connect(onFx)
 
-	-- 保存データを読み込めなかった／途中で保存できなくなったら再接続を促す（§10.3）
+	-- 保存データを読み込めなかった／途中で保存できなくなったら再接続を促す（§10.3）。
+	-- ほかのサーバーのロック待ち（WaitingLock）の間は、自動で読み込むので入り直さなくてよいことを出す
 	local function checkData()
 		local status = player:GetAttribute("DataStatus")
-		if status == "Failed" then
+		if status == "WaitingLock" then
+			dataNotice.Text = "前のサーバーのデータを待っています（自動で読み込みます）。読み込めるまで報酬は出ません"
+			dataNotice.Visible = true
+		elseif status == "Failed" then
 			-- ほかのサーバーのセッションロックが外れるのを待ちきれなかった場合も含む
 			dataNotice.Text = "データを読み込めませんでした。少し待ってから入り直してください"
 			dataNotice.Visible = true

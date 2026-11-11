@@ -35,9 +35,11 @@ local function isPrivateServer(): boolean
 	return game.PrivateServerId ~= "" and game.PrivateServerOwnerId ~= 0
 end
 
-export type MultiplierFlags = { hasDoublePass: boolean, boostActive: boolean }
+-- passUnknown: 2倍パスをまだ確認できていない（所持なしとして計算した）
+export type MultiplierFlags = { hasDoublePass: boolean, boostActive: boolean, passUnknown: boolean? }
 
--- ZENII 倍率の判定。init.server.luau で MonetizationService.multiplierFlags に差し替える
+-- ZENII 倍率の判定。init.server.luau で MonetizationService.multiplierFlags に差し替える。
+-- grant は Heartbeat の tick の中で呼ばれるので、provider は待ってはいけない（キャッシュだけを見る。監査 2-2）
 local multiplierProvider: (Player) -> MultiplierFlags = function()
 	return { hasDoublePass = false, boostActive = false }
 end
@@ -47,7 +49,7 @@ local function multiplierFlags(player: Player): MultiplierFlags
 	if ok and type(flags) == "table" then
 		return flags
 	end
-	return { hasDoublePass = false, boostActive = false }
+	return { hasDoublePass = false, boostActive = false, passUnknown = true }
 end
 
 -- MonetizationService から差し替える
@@ -107,7 +109,11 @@ function RewardService.grant(summary: RoundSummary)
 		local profile = SessionDataService.get(p.player)
 		if not profile then
 			-- 読み込み中・失敗中: 付与しない（あとで本物のデータを上書きしないため）
-			rewards[p.player] = { unavailable = true, myRank = e.rank }
+			rewards[p.player] = {
+				unavailable = true,
+				dataStatus = SessionDataService.status(p.player),
+				myRank = e.rank,
+			}
 			continue
 		end
 		local flags = multiplierFlags(p.player)
@@ -127,7 +133,16 @@ function RewardService.grant(summary: RoundSummary)
 			boostActive = flags.boostActive,
 			privateServer = isPrivateServer(),
 		})
-		local balance = SessionDataService.applyReward(p.player, breakdown, day) or profile.zenii
+		local balance = SessionDataService.applyReward(p.player, breakdown, day)
+		if balance == nil then
+			-- 付与できなかった（退出・データ状態の変化）: もらえたような表示を送らない
+			rewards[p.player] = {
+				unavailable = true,
+				dataStatus = SessionDataService.status(p.player),
+				myRank = e.rank,
+			}
+			continue
+		end
 		task.spawn(DataService.saveNow, p.player) -- §3 Results: 付与と保存
 		rewards[p.player] = {
 			participation = breakdown.participation,
@@ -139,6 +154,7 @@ function RewardService.grant(summary: RoundSummary)
 			privateServer = breakdown.privateFactor < 1,
 			total = breakdown.total,
 			balance = balance,
+			passUnknown = flags.passUnknown == true, -- 2倍パスを確認できず等倍で計算した
 			myRank = e.rank,
 		}
 	end

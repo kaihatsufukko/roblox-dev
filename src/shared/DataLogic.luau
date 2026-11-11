@@ -24,14 +24,17 @@ export type Record = {
 --   Loading    : 読み込み中（まだ報酬・購入しない）
 --   Loaded     : 読み込み成功。保存する
 --   MemoryOnly : Studio など DataStore が使えない。メモリだけで遊べるが保存しない
+--   WaitingLock: ほかのサーバーのロックが外れるのを裏で待ちながら読み込みを続けている（報酬・購入は止める）。
+--                取れたら Loaded、LockWaitMax 秒たっても取れなければ Failed
 --   Failed     : 読み込み失敗。セッション中ずっと保存しない（本物のデータを上書きしないため）。報酬・購入も止める
 --   Lost       : 途中でロックを失った／ほかのサーバーが書いた。以後保存しない（報酬・購入も止める）
 --   Released   : 退出時の保存が終わりロックを外した。以後保存しない
-export type Status = "Loading" | "Loaded" | "MemoryOnly" | "Failed" | "Lost" | "Released"
+export type Status = "Loading" | "WaitingLock" | "Loaded" | "MemoryOnly" | "Failed" | "Lost" | "Released"
 
 export type LoadResult = {
 	ok: boolean,
 	reason: string?, -- 失敗のとき: "locked"（リトライする価値あり）/ "corrupt" / "too_new"
+	lockRemaining: number?, -- "locked" のとき: ほかのサーバーのロックが古くなるまでの秒数
 	record: Record?, -- 成功のとき: 書き込むレコード（ロック取得・saveCount +1 済み）
 	isNew: boolean?,
 }
@@ -175,7 +178,7 @@ function DataLogic.decideLoad(current: any, jobId: string, now: number, lockTime
 		return { ok = false, reason = "corrupt" }
 	end
 	if DataLogic.isLockedByOther(current.session, jobId, now, timeout) then
-		return { ok = false, reason = "locked" }
+		return { ok = false, reason = "locked", lockRemaining = math.max(0, timeout - (now - current.session.lockedAt)) }
 	end
 	return {
 		ok = true,
@@ -236,6 +239,37 @@ function DataLogic.shouldRetry(reason: string?, attempt: number, maxAttempts: nu
 	end
 	-- 壊れた／新しすぎるデータ、ロックを失った、ほかが書いた、は待っても直らない
 	return reason ~= "corrupt" and reason ~= "too_new" and reason ~= "lock_lost" and reason ~= "stale" and reason ~= "missing"
+end
+
+-- 通常のリトライを使い切った後、ロック待ち（WaitingLock）に移るか。
+-- 最後の失敗が "locked" か、途中で "locked" を見ていて最後が一時的なエラーのとき
+function DataLogic.shouldWaitForLock(reason: string?, sawLocked: boolean): boolean
+	if reason == "locked" then
+		return true
+	end
+	return sawLocked and reason == "error"
+end
+
+-- ロック待ちで次に読み込むまでの秒数。待ち始めてから waited 秒。上限を過ぎたら nil（あきらめて Failed）。
+-- ほかのサーバーが普通に退出処理をすればロックはすぐ外れるので interval ごとに見る。
+-- ロックが古くなるまでの残り（lockRemaining）がそれより短ければ、その直後に見る
+function DataLogic.lockWaitDelay(
+	waited: number,
+	lockRemaining: number?,
+	interval: number?,
+	maxWait: number?
+): number?
+	local step = interval or GameConfig.Data.LockWaitInterval
+	local limit = maxWait or GameConfig.Data.LockWaitMax
+	if not isFiniteNumber(waited) or waited >= limit then
+		return nil
+	end
+	local delay = step
+	if isFiniteNumber(lockRemaining) then
+		delay = math.min(delay, (lockRemaining :: number) + 1)
+	end
+	delay = math.min(delay, limit - waited)
+	return math.max(1, delay)
 end
 
 -- DataStore に書いてよいか（読み込みに成功し、ロックを持っている間だけ）

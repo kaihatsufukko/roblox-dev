@@ -17,6 +17,7 @@ local RoundLogic = require(Shared:WaitForChild("RoundLogic"))
 
 local GimmickService = require(script.Parent.GimmickService)
 local ItemSpawnService = require(script.Parent.ItemSpawnService)
+local MovementService = require(script.Parent.MovementService)
 local RagdollService = require(script.Parent.RagdollService)
 local RewardService = require(script.Parent.RewardService)
 local ScoreService = require(script.Parent.ScoreService)
@@ -258,14 +259,20 @@ end
 -- 定期処理
 ---------------------------------------------------------------------------
 
--- 放置判定用: サーバーで観測できる入力（移動・ジャンプ）
+-- 放置判定用: サーバーで観測できる本人の行動（移動・ジャンプ。投げは ThrowService.onInput）。
+-- Remote（ThrowChargeStart など）だけでは「入力あり」にしない（監査 2-5）。
+-- サーバーが動かした分（テレポート・リスポーン・パッド・ラグドール明け）と、テレポートが疑われる移動は数えない
 local function observeInputs(now: number)
 	for player in ScoreService.getParticipants() do
 		local root = getRoot(player)
 		if root and not RagdollService.isIncapacitated(player) then
 			local pos = root.Position
 			local last = lastRootPos[player]
-			if last and (pos - last).Magnitude >= GameConfig.Score.IdleMoveThreshold then
+			if
+				last
+				and (pos - last).Magnitude >= GameConfig.Score.IdleMoveThreshold
+				and MovementService.isPlayerDriven(player)
+			then
 				ScoreService.markInput(player, now)
 			end
 			lastRootPos[player] = pos
