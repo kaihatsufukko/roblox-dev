@@ -69,4 +69,39 @@ return function()
 	eq("MaxChargeTime 1.5s", ThrowConfig.MaxChargeTime, 1.5)
 	eq("item spawn points 8", #GameConfig.Arena.ItemSpawnPoints, GameConfig.ItemSpawn.PointCount)
 	eq("1 cycle 98s", GameConfig.Round.IntermissionTime + GameConfig.Round.CountdownTime + GameConfig.Round.RoundTime + GameConfig.Round.ResultsTime, 98)
+
+	-- T28: GameConfig.Tutorial の値の形（docs/tutorial-spec.md §11.3）
+	H.section("GameConfig.Tutorial（T28）")
+	do
+		local t = GameConfig.Tutorial
+		for _, key in {
+			"Parts",
+			"VeteranRounds",
+			"ShowDelay",
+			"MinOpenSeconds",
+			"MaxAutoTries",
+			"HintRounds",
+			"HintSeconds",
+			"HintGap",
+			"HintMaxPerRound",
+			"IdleHintSeconds",
+			"IdleHintStopThrows",
+			"PickupHintSeconds",
+			"WeakChargeAlpha",
+			"WeakChargeCount",
+			"GoodChargeAlpha",
+			"GoQuietSeconds",
+		} do
+			local v = (t :: any)[key]
+			check(`T28 {key} は正の数`, type(v) == "number" and v == v and v > 0 and v < math.huge)
+		end
+		eq("T28 Parts 2", t.Parts, 2)
+		check("T28 Parts は整数", math.floor(t.Parts) == t.Parts)
+		check("T28 MinOpenSeconds < IntermissionTime", t.MinOpenSeconds < GameConfig.Round.IntermissionTime)
+		check("T28 HintMaxPerRound >= 1", t.HintMaxPerRound >= 1)
+		check("T28 WeakChargeAlpha < GoodChargeAlpha <= 1", t.WeakChargeAlpha < t.GoodChargeAlpha and t.GoodChargeAlpha <= 1)
+		check("T28 HintSeconds < HintGap", t.HintSeconds < t.HintGap)
+		check("T28 StudioAutoShow is boolean", type(t.StudioAutoShow) == "boolean")
+		check("T28 RateLimits.TutorialDone > 0", type(GameConfig.RateLimits.TutorialDone) == "number" and GameConfig.RateLimits.TutorialDone > 0)
+	end
 end

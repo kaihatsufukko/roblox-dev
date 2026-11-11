@@ -2,7 +2,7 @@
 -- プレイヤーの保存データの形と、報酬の加算（純Luau、Roblox API不使用）。
 -- DataService がこのテーブルをそのまま UpdateAsync で保存する（「数値・文字列・配列だけ」で作る）。
 -- 項目を足したら Version を上げ、DataLogic.validateProfile / mergeDefaults / copyProfile も直す。
--- （例外: pendingPassBonus は版を上げずに足した。理由は型の注記）
+-- （例外: pendingPassBonus と tutorialDone は版を上げずに足した。理由は型の注記）
 
 local GameConfig = require("./GameConfig")
 local RewardLogic = require("./RewardLogic")
@@ -26,6 +26,11 @@ export type Profile = {
 	-- このデータを "too_new" で読めなくなる（遊べなくなる）。逆に古いサーバーは知らない項目を捨てるので
 	-- 差額が消えるだけで済む（二重には渡らない）
 	pendingPassBonus: number,
+	-- 遊び方を見た進み具合（docs/tutorial-spec.md §2.2）。0 = まだ / 1 = 前半を見た / 2 = 全部見た・スキップ（GameConfig.Tutorial.Parts）。
+	-- 増えるだけ（TutorialLogic.applyDone）。報酬は付けない。
+	-- 版は上げない（理由は pendingPassBonus と同じ）: 古いサーバーはこの項目を捨てるだけで、最悪でも遊び方がもう一度出るだけ。
+	-- 無い古いデータは、読み込み時に roundsPlayed から決める（DataLogic.mergeDefaults。roundsPlayed を写したあと）
+	tutorialDone: number,
 }
 
 local ProfileLogic = {}
@@ -56,6 +61,7 @@ function ProfileLogic.new(): Profile
 		equippedLanding = ProfileLogic.DefaultLanding,
 		equippedTitle = ProfileLogic.DefaultTitle,
 		pendingPassBonus = 0,
+		tutorialDone = 0,
 	}
 end
 

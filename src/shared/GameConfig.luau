@@ -297,6 +297,28 @@ GameConfig.RateLimits = {
 	ShopEquip = 2, -- （仮）ui-spec.md §9 #10
 	ShopPromptRobux = 2, -- （仮）
 	ShopGetState = 2, -- （仮）
+	TutorialDone = 1, -- （仮）docs/tutorial-spec.md §10.3。超えたら黙って捨てる
+}
+
+-- 遊び方表示（docs/tutorial-spec.md §11.3）。ゲームの結果には一切使わない（表示だけ）
+GameConfig.Tutorial = {
+	Parts = 2, -- 前半（カード1〜3）・後半（カード4〜5）。保存データ tutorialDone の上限
+	VeteranRounds = 3, -- （仮）tutorialDone が無い古いデータで、この回数以上遊んでいたら「全部見た」にする
+	StudioAutoShow = true, -- Studio（MemoryOnly）でも自動で出すか
+	ShowDelay = 2, -- （仮）キャラが出てから自動で出すまでの秒
+	MinOpenSeconds = 6, -- （仮）Intermission の残りがこれ以上のときだけ自動で出す
+	MaxAutoTries = 2, -- （仮）前半・後半それぞれ、同じセッションで自動で出す回数
+	HintRounds = 5, -- （仮）ヒントを出すのは参加した最初の何ラウンドまで
+	HintSeconds = 4, -- （仮）1つのヒントを出しておく秒
+	HintGap = 15, -- （仮）ヒントとヒントの間の秒
+	HintMaxPerRound = 3, -- （仮）
+	IdleHintSeconds = 10, -- （仮）H1: 投げないでこの秒数
+	IdleHintStopThrows = 5, -- （仮）H1: このセッションでこの回数投げたら出さない
+	PickupHintSeconds = 20, -- （仮）H6
+	WeakChargeAlpha = 0.25, -- （仮）H2: これ未満のチャージを「弱い」とする
+	WeakChargeCount = 4, -- （仮）H2
+	GoodChargeAlpha = 0.6, -- （仮）H2: これ以上で1回でも投げたら出さない
+	GoQuietSeconds = 2, -- （仮）GO からこの秒数はヒントを出さない
 }
 
 -- §11 移動距離のチェック（テレポート対策。MovementLogic / MovementService）

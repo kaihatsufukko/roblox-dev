@@ -90,6 +90,11 @@ function DataLogic.validateProfile(raw: any): (boolean, string?)
 	if not nonNegInt("pendingPassBonus") then
 		return false, "pendingPassBonus"
 	end
+	-- 遊び方の進み具合。Parts を超える値は壊れたデータにしない（将来カードを増やしたサーバーが書いた値かもしれない）。
+	-- mergeDefaults で Parts に丸める
+	if not nonNegInt("tutorialDone") then
+		return false, "tutorialDone"
+	end
 	local day = raw.lastFirstWinDay
 	if day ~= nil and not (isInteger(day) and day >= -1) then
 		return false, "lastFirstWinDay"
@@ -217,6 +222,17 @@ function DataLogic.mergeDefaults(raw: { [string]: any }): ProfileLogic.Profile
 	if raw.pendingPassBonus ~= nil then
 		p.pendingPassBonus = math.min(raw.pendingPassBonus, GameConfig.Reward.PendingPassBonusMax)
 	end
+	-- 遊び方の進み具合（版を上げずに足した。docs/tutorial-spec.md §2.2）。
+	-- 順番の決まり: roundsPlayed を写した「あと」に置く（前に置くと p.roundsPlayed がまだ 0 で、
+	-- 何回も遊んだ人にも毎回遊び方が出てしまう。tests/data_spec の T30）
+	local tutorial = GameConfig.Tutorial
+	if raw.tutorialDone ~= nil then
+		p.tutorialDone = math.min(raw.tutorialDone, tutorial.Parts)
+	elseif p.roundsPlayed >= tutorial.VeteranRounds then
+		p.tutorialDone = tutorial.Parts -- もう慣れている人には自動で出さない
+	else
+		p.tutorialDone = 0
+	end
 	p.version = ProfileLogic.Version
 	return p
 end
@@ -236,6 +252,7 @@ function DataLogic.copyProfile(profile: ProfileLogic.Profile): ProfileLogic.Prof
 		equippedLanding = profile.equippedLanding,
 		equippedTitle = profile.equippedTitle,
 		pendingPassBonus = profile.pendingPassBonus,
+		tutorialDone = profile.tutorialDone,
 	}
 end
 

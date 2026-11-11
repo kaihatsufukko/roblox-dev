@@ -10,6 +10,7 @@ local Workspace = game:GetService("Workspace")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local UiAssets = require(Shared:WaitForChild("UiAssets"))
 local UiFormat = require(Shared:WaitForChild("UiFormat"))
+local TutorialLogic = require(Shared:WaitForChild("TutorialLogic"))
 
 local UiUtil = {}
 
@@ -307,6 +308,16 @@ end
 -- タッチ主体の端末か（スマホ・タブレット）
 function UiUtil.isTouch(): boolean
 	return UserInputService.TouchEnabled and not UserInputService.KeyboardEnabled
+end
+
+-- 今の操作の種類 "Pc" / "Touch" / "Gamepad"（最後の入力で決める。docs/tutorial-spec.md §5.1。判定は TutorialLogic）
+function UiUtil.inputKind(): string
+	return TutorialLogic.inputKind(
+		UserInputService:GetLastInputType().Name,
+		UserInputService.TouchEnabled,
+		UserInputService.KeyboardEnabled,
+		UserInputService.GamepadEnabled
+	)
 end
 
 function UiUtil.playerGui(): PlayerGui

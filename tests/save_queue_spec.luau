@@ -21,6 +21,7 @@ local EXPECTED_DEFAULTS: { [string]: any } = {
 	equippedLanding = ProfileLogic.DefaultLanding,
 	equippedTitle = ProfileLogic.DefaultTitle,
 	pendingPassBonus = 0,
+	tutorialDone = 0,
 }
 
 -- どの項目も既定値と違う値（移行・コピーで落ちたら気づけるように）。項目を足したらここにも足す
@@ -37,6 +38,7 @@ local SAMPLE: { [string]: any } = {
 	equippedLanding = "land_confetti",
 	equippedTitle = "title_slugger",
 	pendingPassBonus = 30,
+	tutorialDone = 1, -- roundsPlayed が多くても 1 のまま残ること（T4）
 }
 
 local function deepEqual(a: any, b: any): boolean

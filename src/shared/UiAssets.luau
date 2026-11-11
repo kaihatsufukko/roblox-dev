@@ -52,6 +52,9 @@ local UiAssets = {
 		icon_lock = "🔒",
 		icon_check = "✔",
 		icon_close = "×",
+		btn_help = "？", -- 遊び方ボタン（docs/tutorial-spec.md §9.3）
+		icon_hint = "！", -- Playing 中のヒントの先頭
+		-- icon_mouse_left / icon_touch_hold は代用なし（操作の行の文字・投げるボタンの小さい絵がいつも出る）
 	} :: { [string]: string },
 }
 

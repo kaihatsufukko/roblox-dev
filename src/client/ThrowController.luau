@@ -102,6 +102,8 @@ end
 
 -- ContextActionService のアクション名（スマホの投げるボタンとゲームパッド R2）
 ThrowController.ActionName = "WWW_Throw"
+-- 最後に離したときのチャージ率 0..1（表示用。docs/tutorial-spec.md §7.2 H2）
+ThrowController.lastReleaseAlpha = 0
 
 local function beginCharge(source: Source)
 	if chargeSource then
@@ -116,6 +118,8 @@ local function releaseCharge(source: Source)
 	if chargeSource == nil or chargeSource ~= source or chargeStartedAt == nil then
 		return
 	end
+	-- 離したときのチャージ率（表示用。遊び方のヒント H2 が使う。サーバーには送らない）
+	ThrowController.lastReleaseAlpha = ThrowController.getChargeAlpha()
 	chargeSource = nil
 	chargeStartedAt = nil
 

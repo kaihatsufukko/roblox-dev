@@ -37,6 +37,7 @@ local pillText: TextLabel
 local spinner: GuiObject
 local studioGui: ScreenGui?
 local fullShown = false
+local fullOpen = false
 local startedAt = os.clock()
 
 local function status(): string?
@@ -101,6 +102,7 @@ local function showFullScreen(title: string)
 		return
 	end
 	fullShown = true
+	fullOpen = true
 	local bg = UiUtil.screenGui("DataStatusBg", 50, true)
 	local dim = Instance.new("TextButton") -- 後ろの入力を吸う
 	dim.Name = "Dim"
@@ -187,6 +189,7 @@ local function showFullScreen(title: string)
 		end
 		gui:Destroy()
 		bg:Destroy()
+		fullOpen = false
 	end
 	ok.Activated:Connect(close)
 	ContextActionService:BindActionAtPriority(ACTION, function(_, state)
@@ -230,6 +233,15 @@ local function update()
 			showStudioNote()
 		end
 	end
+end
+
+-- 全画面の案内（Failed / Lost）の状態: "none" = まだ出していない / "open" = 出ている / "closed" = 「このまま遊ぶ」で閉じた。
+-- 遊び方の自動表示を止める・閉じたあとにトーストを出すのに使う（docs/tutorial-spec.md §2.4・§3.1）
+function DataStatusController.fullScreenState(): string
+	if fullOpen then
+		return "open"
+	end
+	return if fullShown then "closed" else "none"
 end
 
 function DataStatusController.start()

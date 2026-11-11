@@ -989,7 +989,8 @@ return function()
 		eq(
 			"profile fields unchanged (no neon ownership saved)",
 			table.concat(keys, ","),
-			"boostExpiresAt,equippedLanding,equippedSkins,equippedTitle,lastFirstWinDay,owned,pendingPassBonus,purchaseIds,recentRewards,roundsPlayed,version,zenii"
+			-- tutorialDone は遊び方の進み具合（docs/tutorial-spec.md §2.2。版は上げずに足した）。所持品ではない
+			"boostExpiresAt,equippedLanding,equippedSkins,equippedTitle,lastFirstWinDay,owned,pendingPassBonus,purchaseIds,recentRewards,roundsPlayed,tutorialDone,version,zenii"
 		)
 	end
 

@@ -472,4 +472,68 @@ return function()
 		eq("pass x2 total", doubled.total, plain.base * 2)
 		eq("both max x2", total(true, true).total, plain.base * 2)
 	end
+
+	-- 遊び方の進み具合 tutorialDone（docs/tutorial-spec.md §2.2・§13.1）
+	H.section("tutorialDone（保存データ・版は 4 のまま）")
+	do
+		local parts = GameConfig.Tutorial.Parts
+		local veteran = GameConfig.Tutorial.VeteranRounds
+		-- T1
+		eq("T1 new().tutorialDone = 0", ProfileLogic.new().tutorialDone, 0)
+		eq("T1 Version は 4 のまま", ProfileLogic.Version, 4)
+		-- T2: tutorialDone が無い v4 データ
+		local function migrated(raw: any): number
+			check(`validate ok {raw.version}/{raw.roundsPlayed}`, (DataLogic.validateProfile(raw)))
+			return DataLogic.mergeDefaults(raw).tutorialDone
+		end
+		eq("T2 v4 roundsPlayed 0 -> 0", migrated({ version = 4, roundsPlayed = 0 }), 0)
+		eq("T2 v4 roundsPlayed 2 -> 0", migrated({ version = 4, roundsPlayed = 2 }), 0)
+		eq("T2 v4 roundsPlayed 3 -> Parts", migrated({ version = 4, roundsPlayed = 3 }), parts)
+		eq("T2 VeteranRounds は 3", veteran, 3)
+		eq("T2 v4 roundsPlayed なし -> 0", migrated({ version = 4 }), 0)
+		-- T3: v1〜v3 も同じ（版の移行と一緒に動く）
+		for v = 1, 3 do
+			eq(`T3 v{v} roundsPlayed 2 -> 0`, migrated({ version = v, zenii = 10, roundsPlayed = 2 }), 0)
+			local m = DataLogic.mergeDefaults({ version = v, zenii = 10, roundsPlayed = 3 })
+			check(`T3 v{v} roundsPlayed 3 -> Parts（版は 4 に）`, m.tutorialDone == parts and m.version == 4 and m.zenii == 10)
+		end
+		-- T4: 既にある値は roundsPlayed が多くても上書きしない
+		eq("T4 tutorialDone 1 stays 1", DataLogic.mergeDefaults({ roundsPlayed = 50, tutorialDone = 1 }).tutorialDone, 1)
+		eq("T4 tutorialDone 0 stays 0", DataLogic.mergeDefaults({ roundsPlayed = 50, tutorialDone = 0 }).tutorialDone, 0)
+		-- T5: 将来の値は壊れたデータにせず Parts に丸める
+		check("T5 tutorialDone 7 は検証を通る", (DataLogic.validateProfile({ tutorialDone = 7 })))
+		eq("T5 tutorialDone 7 -> Parts", DataLogic.mergeDefaults({ tutorialDone = 7 }).tutorialDone, parts)
+		local load = DataLogic.decideLoad({ profile = { version = 4, tutorialDone = 7 }, saveCount = 1 }, JOB, NOW)
+		check("T5 decideLoad ok（corrupt にしない）", load.ok and (load.record :: any).profile.tutorialDone == parts)
+		-- T6: おかしな型・値は読み込み失敗
+		local function reason(raw: any): string?
+			local _, why = DataLogic.validateProfile(raw)
+			return why
+		end
+		eq("T6 -1", reason({ tutorialDone = -1 }), "tutorialDone")
+		eq("T6 1.5", reason({ tutorialDone = 1.5 }), "tutorialDone")
+		eq("T6 \"2\"", reason({ tutorialDone = "2" }), "tutorialDone")
+		eq("T6 NaN", reason({ tutorialDone = 0 / 0 }), "tutorialDone")
+		eq("T6 inf", reason({ tutorialDone = math.huge }), "tutorialDone")
+		-- T7: copyProfile で写る。元を変えてもコピーは変わらない
+		local p = ProfileLogic.new()
+		p.tutorialDone = 1
+		local copy = DataLogic.copyProfile(p)
+		eq("T7 copy has tutorialDone", copy.tutorialDone, 1)
+		p.tutorialDone = 2
+		eq("T7 copy unchanged", copy.tutorialDone, 1)
+		eq("T7 survives JSON", roundTrip(copy).tutorialDone, 1)
+		-- T8: 版 5 は今までどおり too_new
+		eq("T8 version 5 -> too_new", reason({ version = 5, tutorialDone = 1 }), "too_new")
+		local newer = DataLogic.decideLoad({ profile = { version = 5 }, saveCount = 1 }, JOB, NOW)
+		check("T8 decideLoad too_new", not newer.ok and newer.reason == "too_new")
+		-- T30: 移行の順番。roundsPlayed を写したあとに決めていれば Parts、前に決めると 0 になってしまう
+		eq("T30 roundsPlayed 5, tutorialDone なし -> Parts", DataLogic.mergeDefaults({ version = 4, roundsPlayed = 5 }).tutorialDone, parts)
+		local loaded = DataLogic.decideLoad({ profile = { version = 3, roundsPlayed = 5, zenii = 1 }, saveCount = 2 }, JOB, NOW)
+		check("T30 decideLoad 経由でも Parts", loaded.ok and (loaded.record :: any).profile.tutorialDone == parts)
+		-- 古いサーバーが項目を捨てて保存したあとも、次に読むと同じ式で戻る
+		local stripped = DataLogic.copyProfile(DataLogic.mergeDefaults({ roundsPlayed = 4, tutorialDone = 1 })) :: any
+		stripped.tutorialDone = nil
+		eq("古いサーバーが捨てた -> roundsPlayed 4 なので Parts", DataLogic.mergeDefaults(stripped).tutorialDone, parts)
+	end
 end

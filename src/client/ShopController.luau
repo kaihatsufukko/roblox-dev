@@ -899,6 +899,17 @@ end
 -- 開く・閉じる
 ---------------------------------------------------------------------------
 
+-- HUD 左中央の ShopHud（ショップボタンの下に「あそびかた」ボタンを置く場所。docs/tutorial-spec.md §6.2）。
+-- start() の後に呼ぶこと。表示・非表示はショップボタンと同じ（ShopLogic.isShopPhase）
+function ShopController.getHudFrame(): Frame
+	return hudFrame
+end
+
+-- ショップの ScreenGui（開いた・閉じたを見る用）
+function ShopController.getGui(): ScreenGui
+	return gui
+end
+
 function ShopController.isOpen(): boolean
 	return gui ~= nil and gui.Enabled
 end
@@ -1034,7 +1045,8 @@ local function buildHud()
 	hudFrame.BackgroundTransparency = 1
 	hudFrame.AnchorPoint = Vector2.new(0, 0.5)
 	hudFrame.Position = UDim2.new(0, 12, 0.5, 0)
-	hudFrame.Size = UDim2.fromOffset(200, 130)
+	-- 高さ 212: ZENII 44 + ショップボタン 72 + 間 10 + 「あそびかた」ボタン 72（TutorialController が getHudFrame に置く）
+	hudFrame.Size = UDim2.fromOffset(200, 212)
 	hudFrame.Parent = hud
 	-- ZENII（ショップボタンの上）
 	hudZeniiPanel = UiUtil.panel("Zenii", hudFrame, UDim2.fromOffset(160, 44), UDim2.fromOffset(0, 0))
