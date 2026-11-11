@@ -114,4 +114,112 @@ return function()
 		check("ショップボタンで開く（Activated -> ShopController.open）", string.find(src, "shopButton.Activated:Connect", 1, true) ~= nil
 			and string.find(src, "ShopController.open()", 1, true) ~= nil)
 	end
+
+	H.section("ShopLayout: スマホ横向き（801×413 など）で 1行目のカードが一覧に収まる")
+	do
+		local ShopCatalog = require("../src/shared/ShopCatalog")
+		local allNames: { string } = {}
+		for _, e in ShopCatalog.Entries do
+			table.insert(allNames, e.displayName)
+		end
+		for _, p in ShopCatalog.RobuxProducts do
+			table.insert(allNames, p.displayName)
+		end
+		-- 一番高い名前の行（その画面で）
+		local function maxNameHeight(g: ShopLayout.Geometry, base: number): number
+			local h = 0
+			for _, n in allNames do
+				h = math.max(h, ShopLayout.nameBox(n, g.cardInnerWidth, base, g.scale).height)
+			end
+			return h
+		end
+
+		local g = ShopLayout.geometry(801, 413)
+		eq("801×413 は Compact", g.layout, "Compact")
+		check("801×413 は横向き（short）", g.short and not g.portrait)
+		check("844×390 も short", ShopLayout.geometry(844, 390).short)
+		check("縦（390×844）は short でない", not ShopLayout.geometry(390, 844).short)
+		check("PC（1280×720）は short でない", not ShopLayout.geometry(1280, 720).short)
+		eq("short のときだけ絵を低く", ShopLayout.previewHeight("Compact", true), 36)
+		eq("short でない Compact の絵はそのまま", ShopLayout.previewHeight("Compact", false), 56)
+		eq("short の一覧はタブの行の下から", ShopLayout.listTop(true), ShopLayout.ShortListTop)
+		eq("short でないときは今のまま", ShopLayout.listTop(false), 132)
+		eq("short でないパネルの高さは今のまま", ShopLayout.panelHeightScale(false), 0.86)
+
+		-- 前の作り（タブが2行目・パネル 0.86・絵 56・名前 1行）では 801×413 で 1行目のカードが入らなかった
+		do
+			local rootH = 413 / g.scale
+			local oldList = rootH * 0.86 - 24 - 132
+			local oldCard = ShopLayout.cardHeight({ 28, 56, 26, 29, 28 })
+			check("前の作り: 801×413 で 1行目のカードの下が切れていた", ShopLayout.SectionHeaderHeight + ShopLayout.ListGap + oldCard > oldList, `{oldCard} vs {oldList}`)
+		end
+
+		-- 今の作り: 小見出し + 1行目のカード（一番高いもの）が一覧の見える高さに収まる
+		for _, s in { { 801, 413 }, { 844, 390 }, { 800, 360 }, { 667, 375 }, { 932, 430 }, { 896, 414 } } do
+			local gs = ShopLayout.geometry(s[1], s[2])
+			local nameH = maxNameHeight(gs, 21)
+			local item = ShopLayout.cardHeight({ 28, ShopLayout.previewHeight(gs.layout, gs.short), nameH, math.ceil(24 * 1.2), 28 })
+			local robux = ShopLayout.cardHeight({ nameH, math.ceil(24 * 1.2), 30, 28 }) -- パック（名前・枚数・値段・札）
+			local boost = ShopLayout.cardHeight({ nameH, 30, 26, 28 }) -- ブースト（名前・値段・残り時間・札）
+			local need = ShopLayout.SectionHeaderHeight + ShopLayout.ListGap + math.max(item, robux, boost)
+			check(`{s[1]}×{s[2]}: 1行目のカード全体が見える`, need <= gs.listHeight, `{need} > {string.format("%.1f", gs.listHeight)}`)
+		end
+
+		-- 名前は … で切れない（801×413・844×390 は 2 行まで。狭い画面でも 3 行までで全部見える）
+		for _, s in { { 801, 413 }, { 844, 390 }, { 932, 430 }, { 1280, 720 }, { 1920, 1080 } } do
+			local gs = ShopLayout.geometry(s[1], s[2])
+			local base = if gs.layout == "Compact" then 21 else 22
+			local bad = ""
+			for _, n in allNames do
+				local box = ShopLayout.nameBox(n, gs.cardInnerWidth, base, gs.scale)
+				if not box.fits or box.lines > 2 then
+					bad ..= n .. " "
+				end
+				if box.textSize * gs.scale < ShopLayout.MinRealTextSize - 1e-9 then
+					bad ..= `{n}(小さすぎ) `
+				end
+			end
+			check(`{s[1]}×{s[2]}: 名前は全部 2 行までで見える（実際の文字 18px 以上）`, bad == "", bad)
+		end
+		for _, s in { { 667, 375 }, { 390, 844 }, { 375, 667 } } do
+			local gs = ShopLayout.geometry(s[1], s[2])
+			local bad = ""
+			for _, n in allNames do
+				local box = ShopLayout.nameBox(n, gs.cardInnerWidth, 21, gs.scale)
+				if not box.fits then
+					bad ..= n .. " "
+				end
+			end
+			check(`{s[1]}×{s[2]}（狭い）: 名前は … で切れない（3 行まで）`, bad == "", bad)
+		end
+		do
+			local box = ShopLayout.nameBox("30分ZENIIブースト", g.cardInnerWidth, 21, g.scale)
+			check("「30分ZENIIブースト」は 801×413 で 2 行・切れない", box.fits and box.lines == 2, `{box.lines} 行 {box.textSize}`)
+			local one = ShopLayout.nameBox("キャンディ", g.cardInnerWidth, 21, g.scale)
+			eq("短い名前は 1 行（カードを高くしない）", one.lines, 1)
+			eq("1 行の高さは前と同じ 26", one.height, 26)
+		end
+		eq("minNameTextSize: scale 1 -> 18", ShopLayout.minNameTextSize(1, 21), 18)
+		eq("minNameTextSize: scale 0.86 -> 21（小さくしない）", ShopLayout.minNameTextSize(0.86, 21), 21)
+		check("textWidth: 日本語は英数字より広い", ShopLayout.textWidth("あ", 20) > ShopLayout.textWidth("a", 20))
+		eq("linesNeeded 空でも 1", ShopLayout.linesNeeded("", 100, 21), 1)
+
+		-- スクロールの印
+		check("scroll hint: 下に残りあり", ShopLayout.showScrollHint(1000, 250, 0))
+		check("scroll hint: 一番下では出さない", not ShopLayout.showScrollHint(1000, 250, 750))
+		check("scroll hint: 中身が短いときは出さない", not ShopLayout.showScrollHint(200, 250, 0))
+		check("short はスクロールバーを太く", ShopLayout.scrollBarThickness(true) > ShopLayout.scrollBarThickness(false))
+
+		-- ShopController がこの計算を使っていること
+		local src = fs.readFile("src/client/ShopController.luau")
+		check("ShopController: 名前は nameBox で折り返す（TextWrapped）", string.find(src, "ShopLayout.nameBox(", 1, true) ~= nil and string.find(src, "name.TextWrapped = true", 1, true) ~= nil)
+		check("ShopController: 絵の高さに short を渡す", string.find(src, "ShopLayout.previewHeight(layout, geo.short)", 1, true) ~= nil)
+		check("ShopController: 一覧の上端は listTop(short)", string.find(src, "ShopLayout.listTop(short)", 1, true) ~= nil)
+		check("ShopController: 「▼ 下にもあります」を出す", string.find(src, "ShopLayout.showScrollHint(", 1, true) ~= nil)
+		check("ShopController: 向きが変わったら置き直す", string.find(src, 'GetPropertyChangedSignal("ViewportSize")', 1, true) ~= nil)
+		-- UiUtil.scaleFor と同じ式（ずれると計算が合わなくなる）
+		local ui = fs.readFile("src/client/UiUtil.luau")
+		check("UiUtil.scaleFor と同じ基準（844×390 / 1280×720・0.86〜1.25）", string.find(ui, "Vector2.new(844, 390) else Vector2.new(1280, 720)", 1, true) ~= nil
+			and string.find(ui, "0.86, 1.25", 1, true) ~= nil and string.find(ui, "< 500", 1, true) ~= nil)
+	end
 end

@@ -54,7 +54,8 @@ return function()
 			count += 1
 		end
 		check("all prices match spec", bad == "", bad)
-		eq("entry count (25 ZENII items + 5 neon skins)", count, 30)
+		-- ＋単品限定スキンの仮の枠 skin_ball_limited01（docs/cosmetic-spec.md §4.3.1。Game Pass。ZENII の価格は 0）
+		eq("entry count (25 ZENII items + 5 neon skins + 1 limited placeholder)", count, 31)
 		local sum = 0
 		for _, e in ShopCatalog.Entries do
 			sum += e.priceCoins

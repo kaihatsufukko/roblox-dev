@@ -89,6 +89,7 @@ local function addDecorations(body: BasePart, item: ThrowConfig.ItemDef)
 	end
 end
 
+-- 本体の Part（形・大きさ・元の色・素材・物理）。CustomPhysicalProperties は必ずここで入れる（素材を変えても重さが変わらないように）
 local function makeBody(item: ThrowConfig.ItemDef): Part
 	local part = Instance.new("Part")
 	if item.shape == "Ball" then
@@ -155,5 +156,13 @@ function ItemFactory.makePickup(item: ThrowConfig.ItemDef, position: Vector3): M
 end
 
 ItemFactory.CYLINDER_UPRIGHT = CYLINDER_UPRIGHT
+
+-- スキンを付ける処理（CosmeticService）から使う（docs/cosmetic-spec.md §7.3）。
+--   makeBody              : 本体（元の見た目・物理）。スキンの処理は色・素材・Transparency だけを変える
+--   addDefaultDecorations : 元の見た目の飾り（スキンなしのときだけ付ける。スキンは置きかえる §3.5）
+--   makeDecoration        : 飾りを1つ（Weld で本体に付ける。CanCollide/CanTouch/CanQuery=false、Massless、CastShadow=false）
+ItemFactory.makeBody = makeBody
+ItemFactory.addDefaultDecorations = addDecorations
+ItemFactory.makeDecoration = makeDecoration
 
 return ItemFactory

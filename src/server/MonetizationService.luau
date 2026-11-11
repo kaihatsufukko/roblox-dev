@@ -25,6 +25,7 @@
 --   HasDoublePass  2倍パスを持っている（確認できたときだけ true）
 --   CanBuyBoost    ブーストの購入ボタンを出してよい（2倍パスを持っていないと確認済み・本物の ID・データ読み込み済み）
 --   NeonSetState   ネオンスキンセットの "Owned" / "NotOwned" / "Unknown"（purchase-grant-spec.md §8.2）
+--   PassState_<スキンの id>  単品限定スキンの Game Pass の3状態（cosmetic-spec.md §4.3。キーは LimitedSkinPassIds）
 --   Zenii / BoostExpiresAt  購入の付与は、保存が成功してから更新する（§2.6）
 --
 -- Remote:
@@ -59,6 +60,24 @@ local PASS_IDS: { [string]: () -> number } = {
 	end,
 }
 local PASS_KEYS = { "double_pass", "neon_set" }
+-- 単品限定スキン（Game Pass のキー = スキンの id。docs/cosmetic-spec.md §4.3）。id はコードに書かず、
+-- GameConfig.Monetization.LimitedSkinPassIds のキーから足す（仮の枠 skin_ball_limited01 は ID 0 = いつも NotOwned）
+local LIMITED_KEYS: { string } = {}
+for skinId in GameConfig.Monetization.LimitedSkinPassIds do
+	table.insert(LIMITED_KEYS, skinId)
+end
+table.sort(LIMITED_KEYS)
+for _, skinId in LIMITED_KEYS do
+	assert(PASS_IDS[skinId] == nil, `単品限定スキンのキー {skinId} がほかの Game Pass と重なっています`)
+	PASS_IDS[skinId] = function()
+		return GameConfig.Monetization.LimitedSkinPassIds[skinId] or 0
+	end
+	table.insert(PASS_KEYS, skinId)
+end
+-- 単品限定スキンの所持の属性名（表示用。ShopController が読む）
+local function limitedAttr(skinId: string): string
+	return `PassState_{skinId}`
+end
 
 local receiptBusy: { [number]: boolean } = {} -- UserId ごとに購入処理を1つずつ流す
 local robuxGranted: RemoteEvent? = nil
@@ -127,7 +146,17 @@ publish = function(player: Player)
 	player:SetAttribute("HasDoublePass", state == "Owned")
 	player:SetAttribute("CanBuyBoost", MonetizationLogic.canPromptBoost(state, DataService.canSave(player)))
 	player:SetAttribute("NeonSetState", neon)
-	if (before ~= nil and before ~= state) or (neonBefore ~= nil and neonBefore ~= neon) then
+	local limitedChanged = false
+	for _, skinId in LIMITED_KEYS do
+		local attr = limitedAttr(skinId)
+		local old = player:GetAttribute(attr)
+		local now = stateOf(player, skinId)
+		player:SetAttribute(attr, now)
+		if old ~= nil and old ~= now then
+			limitedChanged = true
+		end
+	end
+	if (before ~= nil and before ~= state) or (neonBefore ~= nil and neonBefore ~= neon) or limitedChanged then
 		for _, handler in passChangedHandlers do
 			task.spawn(handler, player)
 		end

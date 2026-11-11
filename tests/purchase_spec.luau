@@ -620,18 +620,24 @@ return function()
 			end
 		end
 		check("one neon skin per ThrowConfig item", cover and #ThrowConfig.ItemOrder == 5)
-		local passCount = 0
+		-- Game Pass の物 = ネオンの5つ（pass = neon_set）＋単品限定スキン（pass = 自分の id。cosmetic-spec.md §4.3）
+		local passCount, limitedCount = 0, 0
 		for _, e in ShopCatalog.Entries do
-			if e.pass ~= nil then
+			if e.pass == "neon_set" then
 				passCount += 1
 				if not string.find(e.id, "neonnight", 1, true) then
+					cover = false
+				end
+			elseif e.pass ~= nil then
+				limitedCount += 1
+				if e.pass ~= e.id or GameConfig.Monetization.LimitedSkinPassIds[e.id] == nil or string.find(e.id, "neonnight", 1, true) then
 					cover = false
 				end
 			elseif string.find(e.id, "neonnight", 1, true) then
 				cover = false -- ZENII 商品・単品限定スキンに neonnight は使わない
 			end
 		end
-		check("only neon set entries have pass; neonnight reserved", passCount == 5 and cover)
+		check("only neon set + single limited entries have pass; neonnight reserved", passCount == 5 and limitedCount >= 1 and cover)
 		check("ZENII neon ball is a different product", (ShopCatalog.get("skin_ball_neon") :: any).pass == nil and (ShopCatalog.get("skin_ball_neon") :: any).priceCoins == 1200)
 		local limitedOk = true
 		for skinId in GameConfig.Monetization.LimitedSkinPassIds do

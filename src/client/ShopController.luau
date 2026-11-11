@@ -49,6 +49,10 @@ local shopButton: TextButton
 local shopButtonBadge: TextLabel
 
 local layout: UiUtil.LayoutClass = "Regular"
+-- 画面の大きさから決めた一覧の大きさ（スマホ横向き short・カードの中身の幅。ShopLayout.geometry）
+local geo: ShopLayout.Geometry = ShopLayout.geometry(1280, 720)
+local titleLabel: TextLabel
+local scrollHint: TextLabel
 local currentTab = "Skin"
 local selected: Selection? = nil
 local processing = false -- 購入・装備・Robux の返事待ち（全カードのボタンを押せなくする）
@@ -82,15 +86,45 @@ local function textSize(regular: number, compact: number): number
 	return if layout == "Compact" then compact else regular
 end
 
+-- カードの商品名（… で切らずに 2 行まで折り返す。入らなければ文字を少し小さく。ShopLayout.nameBox）。
+-- inkLabel は設計値 21 未満にしないので、TextSize はあとから入れる（実際の画面で 18 px 以上は nameBox が守る）
+local function cardName(card: Instance, text: string, order: number): TextLabel
+	local base = textSize(22, 21)
+	local box = ShopLayout.nameBox(text, geo.cardInnerWidth, base, geo.scale)
+	local name = UiUtil.inkLabel("Name", card, text, base, UDim2.new(1, 0, 0, box.height))
+	name.TextSize = box.textSize
+	name.TextWrapped = true
+	name.TextTruncate = Enum.TextTruncate.AtEnd -- 見積もりより長かったときだけ
+	name.TextXAlignment = Enum.TextXAlignment.Left
+	name.TextYAlignment = Enum.TextYAlignment.Top
+	name.LayoutOrder = order
+	return name
+end
+
 ---------------------------------------------------------------------------
 -- 表示の状態
 ---------------------------------------------------------------------------
 
 -- Game Pass の所持の属性（MonetizationService が書く）
 local PASS_ATTR: { [string]: string } = { double_pass = "DoublePassState", neon_set = "NeonSetState" }
+-- 単品限定スキン（Game Pass のキー = スキンの id）は PassState_<id>（docs/cosmetic-spec.md §4.3）
 local function passStateOf(key: string?): string?
-	local attr = if key then PASS_ATTR[key] else nil
+	if key == nil then
+		return nil
+	end
+	local attr = PASS_ATTR[key] or (if GameConfig.Monetization.LimitedSkinPassIds[key] ~= nil then `PassState_{key}` else nil)
 	return if attr then player:GetAttribute(attr) :: string? else nil
+end
+
+-- ショップに出す限定スキンの Robux 商品（ネオンスキンセット・単品限定スキン。ID が入るまで出さない物は isRobuxListed が外す）
+local function listedLimitedProducts(): { ShopCatalog.RobuxProduct }
+	local out = {}
+	for _, p in ShopCatalog.RobuxProducts do
+		if p.group == "Limited" and ShopCatalog.isRobuxListed(p) then
+			table.insert(out, p)
+		end
+	end
+	return out
 end
 
 local function itemState(entry: ShopCatalog.ShopEntry): ShopLogic.ItemCardState
@@ -585,13 +619,10 @@ local function itemCard(parent: Instance, entry: ShopCatalog.ShopEntry, order: n
 		table.insert(parts, tag(card, ShopCatalog.RarityLabel[entry.rarity], Color3.fromRGB(240, 240, 248), C.Ink, 1).Size.Y.Offset)
 	end
 	local itemName = if entry.targetItemId then (ThrowConfig.getItem(entry.targetItemId) :: any).displayName else ""
-	local previewH = ShopLayout.previewHeight(layout)
+	local previewH = ShopLayout.previewHeight(layout, geo.short)
 	preview(card, itemName, UDim2.new(1, 0, 0, previewH), 2, entry.targetItemId)
 	table.insert(parts, previewH)
-	local name = UiUtil.inkLabel("Name", card, entry.displayName, textSize(22, 21), UDim2.new(1, 0, 0, 26))
-	name.TextTruncate = Enum.TextTruncate.AtEnd
-	name.TextXAlignment = Enum.TextXAlignment.Left
-	name.LayoutOrder = 3
+	local name = cardName(card, entry.displayName, 3)
 	table.insert(parts, name.Size.Y.Offset)
 	table.insert(parts, priceRow(card, entry, state == "Short", 4).Size.Y.Offset)
 	local stateRow = Instance.new("Frame")
@@ -641,10 +672,7 @@ local function robuxCard(parent: Instance, product: ShopCatalog.RobuxProduct, or
 	end
 	local ui = robuxUi(product)
 	local parts: { number } = {} -- 中身の高さ（ShopLayout.cardHeight）
-	local name = UiUtil.inkLabel("Name", card, product.displayName, textSize(22, 21), UDim2.new(1, 0, 0, 26))
-	name.TextTruncate = Enum.TextTruncate.AtEnd
-	name.TextXAlignment = Enum.TextXAlignment.Left
-	name.LayoutOrder = 1
+	local name = cardName(card, product.displayName, 1)
 	table.insert(parts, name.Size.Y.Offset)
 	if product.zenii then
 		local f, amount = UiUtil.coinAmount("Amount", card, textSize(26, 24))
@@ -723,7 +751,7 @@ local function renderList()
 	table.clear(timerLabels)
 	table.clear(gridInfo)
 	local cols = if layout == "Compact" then 3 else 4
-	local neonSet = ShopCatalog.getRobux("neon_set") :: ShopCatalog.RobuxProduct
+	local limitedProducts = listedLimitedProducts()
 	if currentTab == "Skin" then
 		for i, itemId in ThrowConfig.ItemOrder do
 			local item = ThrowConfig.getItem(itemId) :: any
@@ -731,11 +759,13 @@ local function renderList()
 			for j, entry in ShopCatalog.list("Skin", itemId) do
 				itemCard(grid, entry, j)
 			end
-			-- 単品限定スキン（Robux）は中身が未決（ui-spec.md §9 #5）。決まったら GameConfig.Monetization.LimitedSkinPassIds に足す
+			-- 単品限定スキン（Robux）は、本物の ID が入るとこの一覧（ShopCatalog.list）と下の「限定スキン」に出る（cosmetic-spec.md §4.3）
 		end
-		if ShopCatalog.isRobuxListed(neonSet) then
-			local neon = section(#ThrowConfig.ItemOrder + 1, "限定スキン", cols)
-			robuxCard(neon, neonSet, 1)
+		if #limitedProducts > 0 then
+			local limited = section(#ThrowConfig.ItemOrder + 1, "限定スキン", cols)
+			for i, product in limitedProducts do
+				robuxCard(limited, product, i)
+			end
 		end
 	elseif currentTab == "Robux" then
 		note(1, "ZENII は見た目アイテムにだけ使えます。強さや点数は変わりません", C.Ink)
@@ -751,9 +781,11 @@ local function renderList()
 			robuxCard(packs, ShopCatalog.getRobux(key) :: any, i)
 		end
 		-- 限定スキンはスキンの効果ができるまで出さない（release-checklist.md I5）
-		if ShopCatalog.isRobuxListed(neonSet) then
+		if #limitedProducts > 0 then
 			local limited = section(4, "限定スキン", cols)
-			robuxCard(limited, neonSet, 1)
+			for i, product in limitedProducts do
+				robuxCard(limited, product, i)
+			end
 		end
 		note(5, "プライベートサーバー（無料）: 報酬50%・初勝利ボーナスなし")
 	else
@@ -1191,14 +1223,26 @@ end
 
 local function applyLayout(l: UiUtil.LayoutClass)
 	layout = l
+	local camera = Workspace.CurrentCamera
+	local v = if camera then camera.ViewportSize else Vector2.new(1280, 720)
+	geo = ShopLayout.geometry(v.X, v.Y)
 	if not listFrame then
 		return
 	end
-	local portrait = false
-	local camera = Workspace.CurrentCamera
-	if camera then
-		portrait = camera.ViewportSize.Y > camera.ViewportSize.X
+	local portrait = geo.portrait
+	local short = geo.short
+	local listTop = ShopLayout.listTop(short)
+	panel.Size = UDim2.fromScale(ShopLayout.PanelWidthScale, ShopLayout.panelHeightScale(short))
+	-- スマホ横向き: タブをタイトルの行に入れる（「ショップ」の文字は出さない）。一覧が 64 px 上から始まる
+	titleLabel.Visible = not short
+	if short then
+		tabBar.Position = UDim2.fromOffset(0, 0)
+		tabBar.Size = UDim2.new(1, -ShopLayout.ShortTabsRightInset, 0, 64)
+	else
+		tabBar.Position = UDim2.fromOffset(0, 64)
+		tabBar.Size = UDim2.new(1, 0, 0, 64)
 	end
+	listFrame.ScrollBarThickness = ShopLayout.scrollBarThickness(short)
 	if portrait then
 		-- 縦長: 上に詳細 35%、下に一覧（economy-and-shop.md §5.4）
 		detailFrame.AnchorPoint = Vector2.zero
@@ -1207,14 +1251,27 @@ local function applyLayout(l: UiUtil.LayoutClass)
 		listFrame.Position = UDim2.new(0, 0, 0.35, 84)
 		listFrame.Size = UDim2.new(1, 0, 0.65, -84)
 	else
-		local listW = if l == "Compact" then 0.6 else 0.62
-		listFrame.Position = UDim2.fromOffset(0, 132)
-		listFrame.Size = UDim2.new(listW, 0, 1, -132)
+		local listW = ShopLayout.listWidthScale(l)
+		listFrame.Position = UDim2.fromOffset(0, listTop)
+		listFrame.Size = UDim2.new(listW, 0, 1, -listTop)
 		detailFrame.AnchorPoint = Vector2.new(1, 0)
-		detailFrame.Position = UDim2.new(1, 0, 0, 132)
-		detailFrame.Size = UDim2.new(if l == "Compact" then 0.38 else 0.36, 0, 1, -132)
+		detailFrame.Position = UDim2.new(1, 0, 0, listTop)
+		detailFrame.Size = UDim2.new(if l == "Compact" then 0.38 else 0.36, 0, 1, -listTop)
 	end
+	-- 「▼ 下にもあります」は一覧の下の端に重ねる
+	scrollHint.Position = UDim2.new(listFrame.Position.X.Scale, listFrame.Position.X.Offset, listFrame.Position.Y.Scale + listFrame.Size.Y.Scale, listFrame.Position.Y.Offset + listFrame.Size.Y.Offset - 4)
+	scrollHint.Size = UDim2.new(listFrame.Size.X.Scale, listFrame.Size.X.Offset - ShopLayout.ListPadRight, 0, 30)
 	render()
+end
+
+-- 一覧の下にまだ中身があるときだけ「▼ 下にもあります」を出す（スクロールできると分かるように）
+local function updateScrollHint()
+	if not scrollHint or not listFrame then
+		return
+	end
+	local canvasH = listFrame.AbsoluteCanvasSize.Y
+	local windowH = listFrame.AbsoluteWindowSize.Y
+	scrollHint.Visible = ShopLayout.showScrollHint(canvasH, windowH, listFrame.CanvasPosition.Y)
 end
 
 local function build()
@@ -1236,6 +1293,7 @@ local function build()
 
 	local title = UiUtil.inkLabel("Title", panel, "ショップ", 34, UDim2.fromOffset(240, 56))
 	title.TextXAlignment = Enum.TextXAlignment.Left
+	titleLabel = title
 	local zf, za = UiUtil.coinAmount("Zenii", panel, 26)
 	zf.AnchorPoint = Vector2.new(1, 0)
 	zf.Position = UDim2.new(1, -80, 0, 12)
@@ -1280,8 +1338,34 @@ local function build()
 	listLayout.Padding = UDim.new(0, 8)
 	listLayout.Parent = listFrame
 	local listPad = Instance.new("UIPadding")
-	listPad.PaddingRight = UDim.new(0, 12)
+	listPad.PaddingRight = UDim.new(0, ShopLayout.ListPadRight)
 	listPad.Parent = listFrame
+	listFrame.ScrollBarImageColor3 = C.Ink -- 背景にまぎれないように（スクロールできると分かるように）
+	listFrame.ScrollBarImageTransparency = 0.3
+
+	scrollHint = UiUtil.inkLabel("ScrollHint", panel, "▼ 下にもあります", 21, UDim2.new(0.6, 0, 0, 30))
+	scrollHint.AnchorPoint = Vector2.new(0, 1)
+	scrollHint.BackgroundColor3 = C.PanelLight
+	scrollHint.BackgroundTransparency = 0.15
+	scrollHint.TextColor3 = C.InkSub
+	scrollHint.ZIndex = 5
+	scrollHint.Active = false -- 下のカードのタップをじゃましない
+	scrollHint.Visible = false
+	UiUtil.corner(scrollHint, 8)
+	for _, prop in { "CanvasPosition", "AbsoluteCanvasSize", "AbsoluteWindowSize" } do
+		listFrame:GetPropertyChangedSignal(prop):Connect(updateScrollHint)
+	end
+	-- 縦⇔横の向きが変わったとき（Compact のまま。UiUtil の onLayout は Compact/Regular が変わったときしか呼ばない）
+	local camera = Workspace.CurrentCamera
+	if camera then
+		camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
+			local v = camera.ViewportSize
+			local g = ShopLayout.geometry(v.X, v.Y)
+			if g.short ~= geo.short or g.portrait ~= geo.portrait or math.abs(g.cardInnerWidth - geo.cardInnerWidth) > 1 then
+				applyLayout(layout)
+			end
+		end)
+	end
 
 	detailFrame = Instance.new("Frame")
 	detailFrame.Name = "Detail"
@@ -1318,6 +1402,9 @@ function ShopController.start()
 			updateHudTag()
 			render()
 		end)
+	end
+	for skinId in GameConfig.Monetization.LimitedSkinPassIds do
+		player:GetAttributeChangedSignal(`PassState_{skinId}`):Connect(render)
 	end
 	Shared:GetAttributeChangedSignal("RoundPhase"):Connect(function()
 		updateHudVisibility()

@@ -53,6 +53,11 @@ local BLOCKED_NOTICE_INTERVAL = 1 -- 秒
 local throwGate: (Player) -> boolean = function()
 	return true
 end
+-- 投げる物の Part を作る関数（スキンを付ける CosmeticService.buildFor を init.server.luau が入れる。docs/cosmetic-spec.md §7.3）。
+-- 入っていなければ元の見た目（ItemFactory.makeProjectile）。ここでは保存データ・Game Pass のコードを require しない
+local projectileBuilder: (Player, ThrowConfig.ItemDef, CFrame) -> Part = function(_player, item, cframe)
+	return ItemFactory.makeProjectile(item, cframe)
+end
 local inputCallbacks: { (Player) -> () } = {}
 local thrownCallbacks: { (Player, string) -> () } = {}
 
@@ -221,7 +226,8 @@ local function onRelease(player: Player, direction: any)
 		return
 	end
 	-- 円柱は X 軸が長さ方向なので、lookAt だと軸が進行方向と直角になり床で前に転がる（§7.1）
-	local part = ItemFactory.makeProjectile(item, CFrame.lookAt(origin, origin + dir))
+	-- 見た目（スキン）は projectileBuilder が決める。Parent に入れる前に付け終わる（ほかの人に元の見た目が一瞬見えないように）
+	local part = projectileBuilder(player, item, CFrame.lookAt(origin, origin + dir))
 	part.CollisionGroup = CollisionGroups.Projectiles
 	part:SetAttribute("OwnerUserId", player.UserId)
 	part:SetAttribute("ItemId", item.id)
@@ -305,6 +311,12 @@ end
 
 function ThrowService.setGate(gate: (Player) -> boolean)
 	throwGate = gate
+end
+
+-- 投げる物の Part を作る関数を入れる（CosmeticService.buildFor）。待たない（yield しない）関数を渡すこと。
+-- そのあとの CollisionGroup・属性・Parent・SetNetworkOwner・速度・HitService.track は ThrowService がする
+function ThrowService.setProjectileBuilder(builder: (Player, ThrowConfig.ItemDef, CFrame) -> Part)
+	projectileBuilder = builder
 end
 
 -- 実際に投げた（サーバーで投げ物を出した）とき。放置判定に使う。
