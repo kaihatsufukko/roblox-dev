@@ -45,7 +45,7 @@
 | A3 | アップロードでもらえた番号（アセットID）を一覧にして、スクリプターに渡す | オーナー | 未 | — |
 | A4 | `src/shared/UiAssets.luau` の `rbxassetid://0` を、本物の番号（`rbxassetid://123456…`）に35か所差し替える | スクリプター | 未 | `src/shared/UiAssets.luau:9-46` |
 | A5 | **A4 と同時に、テストも直す。** 今のテストは「全部が仮の番号であること」を確かめているので、本物の番号を入れると **テストが落ちる**（`every png has a key, all placeholders` と `placeholder detected`） | スクリプター | 未 | `tests/shop_spec.luau:364-376` |
-| A6 | 今コードが実際に使っている画像は8枚だけ（icon_coin, icon_lock, icon_check, icon_close, icon_crown_gold/silver/bronze, btn_shop）。残り27枚（投げる物・タブ・照準・投げるボタン など）は、画面の側がまだ画像を使うようになっていない。公開までに画面につなぐか、文字のままで出すかを決める **【決定 2026-11-12】27枚は画面につなぐ。遊び方表示の次にスクリプターが作る** | プロデューサー | 未（つなぐと決定） | `src/client/` の `UiUtil.icon(...)` の呼び出し（ShopController・ResultController・DataStatusController・UiUtil だけ） |
+| A6 | 今コードが実際に使っている画像は8枚だけ（icon_coin, icon_lock, icon_check, icon_close, icon_crown_gold/silver/bronze, btn_shop）。残り27枚（投げる物・タブ・照準・投げるボタン など）は、画面の側がまだ画像を使うようになっていない。公開までに画面につなぐか、文字のままで出すかを決める **【決定 2026-11-12】27枚は画面につなぐ。遊び方表示の次にスクリプターが作る** | プロデューサー | ほぼ済（8f99b69 で24枚をつないだ。tab_featured・badge_new・btn_emote は使う場所がなく、理由は `UiAssets.Unused`） | `src/client/` の `UiUtil.icon(...)` の呼び出し（ShopController・ResultController・DataStatusController・UiUtil だけ） |
 | A7 | UiAssets のコメントにある `tests/ui_spec.luau` は存在しない（実際の確認は `tests/shop_spec.luau` にある）。コメントを直す（小さい） | スクリプター | 未 | `src/shared/UiAssets.luau:5` |
 
 ---
@@ -93,11 +93,12 @@
 | I2 | スキンの見た目の決まり（透明にしない、Reflectance を使わない、飾りは本体からはみ出さない）を確かめるテスト（`CosmeticDefs`）を作る | スクリプター／監査 | 未 | economy-and-shop.md §6、game-spec.md §13 #4 |
 | I3 | **着地エフェクトを実際に出す処理が無い。** ショップでは 500〜1,500 ZENII で売っているが、買っても何も出ない | スクリプター | 未 | `src/client/EffectsController.luau`（装備を読む処理が無い） |
 | I4 | **エモートが無い**（ボタン・ホイール・`PlayEmote`）。ショップでは 400〜1,000 ZENII で売っていて、買うと「所持（エモートで使えます）」と出るが、使う方法が無い。アニメーションも未制作 | スクリプター／オーナー（アニメーション） | 未 | `src/client/ShopController.luau:772-773`、tutorial-spec.md §1、economy-and-shop.md §8.2 #9 |
-| I5 | I1・I3・I4 ができるまで、**それらをショップで売ったまま公開するか**、ショップから隠すかを決める（ZENII を払ったのに何も起きない、という状態になるため） **【決定 2026-11-12】効果がまだない物は、効果ができるまでショップから隠す。スキンを付ける処理（CosmeticService）は公開前に必ず作る。順番は遊び方表示→画像をつなぐ→スキンを付ける処理** | プロデューサー／オーナー | 未（隠すと決定） | 上の3行 |
-| I6 | **遊び方表示（TutorialService ほか）を作る。** カード5枚、プレイ中のヒント、「あそびかた」ボタン。画像4枚（btn_help ほか）はもうある | スクリプター | 未 | tutorial-spec.md §12・§15（`src/` に Tutorial の付くファイルが無い） |
-| I7 | I6 で保存データに `tutorialDone` を足すと、今あるテストが2つ落ちる。一緒に直す（`tests/purchase_spec.luau:747`、`tests/save_queue_spec.luau` の SAMPLE）。保存データの版は 4 のまま | スクリプター | 未 | tutorial-spec.md §13.1 |
+| I5 | I1・I3・I4 ができるまで、**それらをショップで売ったまま公開するか**、ショップから隠すかを決める（ZENII を払ったのに何も起きない、という状態になるため） **【決定 2026-11-12】効果がまだない物は、効果ができるまでショップから隠す。スキンを付ける処理（CosmeticService）は公開前に必ず作る。順番は遊び方表示→画像をつなぐ→スキンを付ける処理** | プロデューサー／オーナー | 済（8f99b69、`GameConfig.Shop.EffectReady`。効果ができたら true にして並べ直す） | 上の3行 |
+| I6 | **遊び方表示（TutorialService ほか）を作る。** カード5枚、プレイ中のヒント、「あそびかた」ボタン。画像4枚（btn_help ほか）はもうある | スクリプター | 済（8c01787。監査の【中】1件・【低】3件が残り） | tutorial-spec.md §12・§15（`src/` に Tutorial の付くファイルが無い） |
+| I7 | I6 で保存データに `tutorialDone` を足すと、今あるテストが2つ落ちる。一緒に直す（`tests/purchase_spec.luau:747`、`tests/save_queue_spec.luau` の SAMPLE）。保存データの版は 4 のまま | スクリプター | 済（8c01787） | tutorial-spec.md §13.1 |
 | I8 | 効果音・BGM が無い（コードに音の処理が無い）。自作か、Roblox で使ってよい音源かを決める | オーナー | 未 | game-spec.md §12 #14 |
 | I9 | ZENIIパックを買った人が入った直後に、たまっていたレシートが正しく渡されるか（Roblox がいつ送り直すか）を、Roblox の最新の説明で確かめる | スクリプター | 要確認 | purchase-grant-spec.md §12 #1 |
+| I10 | 公開前に、遊び方カード5の「ショップで スキンや エフェクトが 買えるよ。」と、ショップの中身（I5 で隠している物が出ているか）が合っているか確かめる | プランナー／テスト | 未 | `src/shared/TutorialText.luau`、`GameConfig.Shop.EffectReady` |
 
 ---
 
