@@ -640,6 +640,8 @@ ThrowConfig.ItemOrder = { "Ball", "Bouncer", "BeachBall", "Barrel", "Crate" } ::
 | `DataService.luau` | DataStore 読み書き。決まり（下記）を守る |
 | `ShopService.luau` | 購入・装備（コイン）。Game Pass は `UserOwnsGamePassAsync` で所持確認。Developer Product（ZENIIパック・30分ブースト。商品IDは公開時に作るので実装は仮ID）は `MarketplaceService.ProcessReceipt` |
 | `CosmeticService.luau` | スキン・着地エフェクトの適用（当たり判定に影響しない飾りだけ）。スキンは透明度0固定、`Reflectance` 不使用、飾りは本体のサイズの100%以内（economy-and-shop.md §1.2） |
+| `RemoteGuard.luau` | Remote ごとのレート制限（トークンバケット）と拒否ログのまとめ出し |
+| `MovementService.luau` | 移動距離のチェック（テレポート対策）。怪しい移動の直後は投げ・拾いを無視 |
 
 **保存（DataService）の決まり**
 
@@ -647,8 +649,7 @@ ThrowConfig.ItemOrder = { "Ball", "Bouncer", "BeachBall", "Barrel", "Crate" } ::
 - **読み込みに失敗したプレイヤーのデータは保存しない**（空のデータで本物を上書きしないため）。失敗中は購入・報酬付与も止め、本人に再接続を促す。
 - 書き込みは `UpdateAsync`＋リトライ（間隔を伸ばしながら）。退出時と120秒ごとにも保存し、セッションロックを使う。
 - 購入は `ProcessReceipt` で、PurchaseId とデータを **保存が成功してから** `Enum.ProductPurchaseDecision.PurchaseGranted` を返す。保存に失敗したら `NotProcessedYet` を返す（Roblox が再試行する）。
-| `RemoteGuard.luau` | Remote ごとのレート制限（トークンバケット）と拒否ログのまとめ出し |
-| `MovementService.luau` | 移動距離のチェック（テレポート対策）。怪しい移動の直後は投げ・拾いを無視 |
+- **前のサーバーのロックが残っているとき（自動で読み直す）**: ほかのサーバーのセッションロックは `SessionLockTimeout = 300` 秒（5分）新しければ有効。読み込みを5回（1・2・4・8秒あけて）やっても「locked」なら、すぐ失敗にせず `DataStatus = "WaitingLock"`（ロック待ち）にして、`LockWaitInterval = 15` 秒ごとに裏で読み直す。取れたら `Loaded`。`LockWaitMax = 330` 秒（5分半。ロック5分＋余裕）たっても取れなければ `Failed`（このセッションは保存しない。「データを読み込めませんでした。少し待ってから入り直してください」を出す）。ロック待ちの間は `Loading` と同じく報酬・購入・保存を止め、「前のサーバーのデータを待っています（自動で読み込みます）。読み込めるまで報酬は出ません」を出す。壊れたデータ・新しすぎるデータは待たずにすぐ `Failed`。
 
 ### 10.4 src/client（StarterPlayerScripts/Client）
 
