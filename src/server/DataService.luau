@@ -11,6 +11,7 @@
 --   - 退出時（ロックを外す）、AutoSaveInterval ごと、ラウンドの報酬付与後に保存
 --   - game:BindToClose で全員分を保存し、終わるまで待つ（上限 CloseTimeout 秒）
 --   - Studio で DataStore が使えない（API アクセス無効・未公開）ときはメモリだけで動く（保存しない）
+--   - Studio で DataStore が使えるときは、本番とは別の DataStore（StoreName .. "_studio"）を使う
 
 local DataStoreService = game:GetService("DataStoreService")
 local HttpService = game:GetService("HttpService")
@@ -63,7 +64,8 @@ local function detectMode()
 		mode = "Memory" -- 未公開のプレイス（DataStore は使えない）
 	else
 		local ok, ds = pcall(function()
-			return DataStoreService:GetDataStore(cfg.StoreName)
+			-- Studio では StoreName .. "_studio"（開発者本人の本番データを書き換えない）
+			return DataStoreService:GetDataStore(DataLogic.storeName(cfg.StoreName, RunService:IsStudio()))
 		end)
 		if not ok then
 			mode = "Memory"
@@ -283,7 +285,7 @@ local function onClose()
 	end
 end
 
--- 今すぐ保存（ラウンドの報酬付与後・将来の ProcessReceipt 用）。保存できなかったら false
+-- 今すぐ保存（ラウンドの報酬付与後・ProcessReceipt 用）。保存できなかったら false
 function DataService.saveNow(player: Player): boolean
 	local state = states[player]
 	if not state or player.Parent ~= Players then

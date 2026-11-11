@@ -1,18 +1,22 @@
 --!strict
--- ZENII 2倍パス（Game Pass）の所持確認と、30分ZENIIブーストの判定（economy-and-shop.md §3.4）。
--- 純粋な判定は MonetizationLogic。購入処理（ProcessReceipt）はまだ作らない（ShopService で作る）。
+-- ZENII 2倍パス（Game Pass）の所持確認と、30分ZENIIブーストの購入処理（economy-and-shop.md §3.4、game-spec.md §10.3 §11）。
+-- 純粋な判定は MonetizationLogic。
 --
---   - 2倍パス: 参加時に UserOwnsGamePassAsync を pcall で確認してキャッシュ（失敗したら間隔をあけて数回やり直す）。
---     PromptGamePassPurchaseFinished でも更新する。
---     報酬の計算（multiplierFlags）はキャッシュだけを見て待たない（Heartbeat の tick の中で呼ばれるため。監査 2-2）。
---     まだ確認できていなければ「所持なし」で計算し、passUnknown = true を返して裏で確認し直す
+--   - 2倍パス: 所持は「持っている / 持っていない / わからない」の3つ（MonetizationLogic.PassState）。
+--     参加時に UserOwnsGamePassAsync を pcall で確認してキャッシュ（失敗したら間隔をあけて数回やり直す）。
+--     確認できていない間は「わからない」: ブーストの購入画面は出さない（CanBuyBoost = false）、
+--     報酬の倍率は「持っていない」扱い。報酬の計算や購入画面の判定のたびに、裏で確認し直す。
+--     PromptGamePassPurchaseFinished でも更新する（遅れて返ってきた false で true を消さない）。
+--     報酬の計算（multiplierFlags）はキャッシュだけを見て待たない（Heartbeat の tick の中で呼ばれるため。監査 2-2）
 --   - ブースト: プロフィールの boostExpiresAt（os.time）で判定。重ねると延長
---   - 2倍パス所持者にはブーストを売らない・適用しない（上限が2倍なので意味がない）
+--   - ProcessReceipt: PurchaseId をプロフィールに記録して二重付与しない。保存が成功してから PurchaseGranted。
+--     読み込み済みでない・保存できない・保存に失敗したら NotProcessedYet（Roblox があとで再試行する）。
+--     2倍パス所持者の購入も断らずに付与する（倍率は最大2倍なので効果はないが、お金を受け取って何もしないよりよい）
 --   - GameConfig.Monetization の ID が仮 ID（0）の間は、所持なし・販売なし
 --
 -- Player の属性（表示用。ショップ UI はこれを見てボタンを出す／隠す）:
---   HasDoublePass  2倍パスを持っている
---   CanBuyBoost    ブーストの購入ボタンを出してよい（2倍パスなし・本物の ID・データ読み込み済み）
+--   HasDoublePass  2倍パスを持っている（確認できたときだけ true）
+--   CanBuyBoost    ブーストの購入ボタンを出してよい（2倍パスを持っていないと確認済み・本物の ID・データ読み込み済み）
 
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
@@ -22,21 +26,26 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared:WaitForChild("GameConfig"))
 local MonetizationLogic = require(Shared:WaitForChild("MonetizationLogic"))
 
+local DataService = require(script.Parent.DataService)
 local SessionDataService = require(script.Parent.SessionDataService)
 
 local MonetizationService = {}
 
-local passCache: { [Player]: boolean } = {}
+local passCache: { [Player]: boolean } = {} -- nil = わからない（未確認・確認失敗）
 local checking: { [Player]: boolean } = {} -- 裏で確認中（同じ人の確認を重ねない）
+local receiptBusy: { [number]: boolean } = {} -- UserId ごとに購入処理を1つずつ流す
 
 local CHECK_ATTEMPTS = 3 -- 裏での確認のやり直し回数
 local CHECK_RETRY_DELAY = 5 -- やり直しの間隔（秒）
 
+local function passStateOf(player: Player): MonetizationLogic.PassState
+	return MonetizationLogic.passState(passCache[player])
+end
+
 local function publish(player: Player)
-	local owns = passCache[player] == true
-	player:SetAttribute("HasDoublePass", owns)
-	local canBuy = MonetizationLogic.canBuyBoost(owns) and SessionDataService.get(player) ~= nil
-	player:SetAttribute("CanBuyBoost", canBuy)
+	local state = passStateOf(player)
+	player:SetAttribute("HasDoublePass", state == "Owned")
+	player:SetAttribute("CanBuyBoost", MonetizationLogic.canPromptBoost(state, DataService.canSave(player)))
 end
 
 -- UserOwnsGamePassAsync を1回呼ぶ（yield する）。確認できたらキャッシュして true
@@ -46,20 +55,20 @@ local function checkOnce(player: Player, passId: number): boolean
 	end)
 	if not ok then
 		warn(`[MonetizationService] 2倍パスの確認に失敗 {player.UserId}: {owns}`)
-		return false -- キャッシュしない
+		return false -- キャッシュしない（わからないのまま）
 	end
-	if player.Parent == Players and passCache[player] ~= true then
+	if player.Parent == Players then
 		-- 購入直後（PromptGamePassPurchaseFinished で true にした後）に、古い答えで false に戻さない
-		passCache[player] = owns == true
+		passCache[player] = MonetizationLogic.mergePassCheck(passCache[player], owns == true)
 		publish(player)
 	end
 	return true
 end
 
--- 裏で確認する（失敗したら CHECK_RETRY_DELAY 秒あけて CHECK_ATTEMPTS 回まで）。確認中なら何もしない
+-- 裏で確認する（失敗したら CHECK_RETRY_DELAY 秒あけて CHECK_ATTEMPTS 回まで）。確認中・確認済みなら何もしない
 local function refreshInBackground(player: Player)
 	local passId = GameConfig.Monetization.DoublePassId
-	if not MonetizationLogic.isRealId(passId) or checking[player] or player.Parent ~= Players then
+	if passStateOf(player) ~= "Unknown" or checking[player] or player.Parent ~= Players then
 		return
 	end
 	checking[player] = true
@@ -76,65 +85,86 @@ local function refreshInBackground(player: Player)
 	end)
 end
 
--- 2倍パスを持っているか（キャッシュだけ。待たない）。まだ確認できていなければ nil
-function MonetizationService.cachedOwnsDoublePass(player: Player): boolean?
-	if not MonetizationLogic.isRealId(GameConfig.Monetization.DoublePassId) then
-		return false -- 仮 ID の間は所持なし
+-- 2倍パスの所持状態（キャッシュだけ。待たない）。わからなければ裏で確認を始める
+function MonetizationService.passState(player: Player): MonetizationLogic.PassState
+	local state = passStateOf(player)
+	if state == "Unknown" then
+		refreshInBackground(player)
 	end
-	return passCache[player]
+	return state
 end
 
--- 2倍パスを持っているか（キャッシュが無ければその場で確認する。yield することがある）。
--- 購入まわり専用。報酬の計算では使わない（multiplierFlags を使う）
-function MonetizationService.ownsDoublePass(player: Player): boolean
-	local cached = MonetizationService.cachedOwnsDoublePass(player)
-	if cached ~= nil then
-		return cached
-	end
-	checkOnce(player, GameConfig.Monetization.DoublePassId)
-	return passCache[player] == true
-end
-
--- ブーストの購入画面を出してよいか（将来の ShopService が PromptProductPurchase の前に呼ぶ）
+-- ブーストの購入画面を出してよいか（ShopService が PromptProductPurchase の前に呼ぶ。待たない）。
+-- 2倍パスが「わからない」ときは出さない
 function MonetizationService.canPromptBoost(player: Player): boolean
-	if SessionDataService.get(player) == nil then
-		return false -- 読み込み中・失敗中は購入させない
-	end
-	return MonetizationLogic.canBuyBoost(MonetizationService.ownsDoublePass(player))
-end
-
--- ブーストを適用（将来の ProcessReceipt から呼ぶ）。2倍パス所持者・仮 ID・データ未読み込みは拒否。
--- 成功したら新しい期限、拒否したら nil と理由
-function MonetizationService.tryApplyBoost(player: Player): (number?, string?)
-	if SessionDataService.get(player) == nil then
-		return nil, "no_data"
-	end
-	if MonetizationService.ownsDoublePass(player) then
-		return nil, "has_double_pass"
-	end
-	if not MonetizationLogic.canBuyBoost(false) then
-		return nil, "not_for_sale"
-	end
-	local expires = SessionDataService.extendBoost(player, os.time())
-	if expires == nil then
-		return nil, "no_data"
-	end
-	return expires, nil
+	return MonetizationLogic.canPromptBoost(MonetizationService.passState(player), DataService.canSave(player))
 end
 
 -- RewardService の multiplierProvider（キャッシュだけを見て待たない）。2倍パスがあればブーストは使わない（最大2倍）。
--- 2倍パスをまだ確認できていなければ「所持なし」で計算して passUnknown = true（結果画面で知らせる）、裏で確認し直す
+-- 2倍パスが「わからない」ときは「持っていない」で計算して passUnknown = true（結果画面で知らせる）、裏で確認し直す
 function MonetizationService.multiplierFlags(
 	player: Player
 ): { hasDoublePass: boolean, boostActive: boolean, passUnknown: boolean }
-	local cached = MonetizationService.cachedOwnsDoublePass(player)
-	if cached == nil then
-		refreshInBackground(player)
-	end
-	local owns = cached == true
+	local state = MonetizationService.passState(player)
+	local owns = MonetizationLogic.passForReward(state)
 	local profile = if owns then nil else SessionDataService.get(player)
 	local flags = MonetizationLogic.multiplierFlags(owns, profile, os.time())
-	return { hasDoublePass = flags.hasDoublePass, boostActive = flags.boostActive, passUnknown = cached == nil }
+	return { hasDoublePass = flags.hasDoublePass, boostActive = flags.boostActive, passUnknown = state == "Unknown" }
+end
+
+-- MarketplaceService.ProcessReceipt。PurchaseGranted を返すのは「付与済み」か「付与して保存が成功した」ときだけ
+function MonetizationService.processReceipt(receipt: { [string]: any }): Enum.ProductPurchaseDecision
+	local NotYet = Enum.ProductPurchaseDecision.NotProcessedYet
+	local Granted = Enum.ProductPurchaseDecision.PurchaseGranted
+
+	local userId = receipt.PlayerId
+	local player = if type(userId) == "number" then Players:GetPlayerByUserId(userId) else nil
+	if not player then
+		return NotYet -- このサーバーにいない（次に入ったサーバーで処理される）
+	end
+
+	-- 同じ人の購入は1つずつ（延長と取り消しが混ざらないように）
+	while receiptBusy[userId] do
+		task.wait()
+	end
+	if player.Parent ~= Players then
+		return NotYet
+	end
+	receiptBusy[userId] = true
+
+	local ok, result = pcall(function(): Enum.ProductPurchaseDecision
+		local purchaseId = receipt.PurchaseId
+		local action, reason = MonetizationLogic.receiptAction(
+			receipt.ProductId,
+			purchaseId,
+			SessionDataService.get(player),
+			DataService.canSave(player)
+		)
+		if action == "AlreadyGranted" then
+			return Granted
+		elseif action == "Apply" then
+			local undo = SessionDataService.applyBoostPurchase(player, purchaseId, os.time())
+			if not undo then
+				return NotYet
+			end
+			if DataService.saveNow(player) then
+				return Granted
+			end
+			-- 保存できなかった: 延長と記録を戻して、あとで Roblox に再試行してもらう
+			SessionDataService.undoBoostPurchase(player, undo)
+			warn(`[MonetizationService] 購入の保存に失敗 {userId} {purchaseId}`)
+			return NotYet
+		end
+		warn(`[MonetizationService] 購入を保留 {userId} {tostring(purchaseId)}: {reason}`)
+		return NotYet
+	end)
+
+	receiptBusy[userId] = nil
+	if not ok then
+		warn(`[MonetizationService] 購入処理でエラー {userId}: {result}`)
+		return NotYet
+	end
+	return result
 end
 
 local function onPlayerAdded(player: Player)
@@ -165,6 +195,7 @@ function MonetizationService.start()
 		passCache[player] = true
 		publish(player)
 	end)
+	MarketplaceService.ProcessReceipt = MonetizationService.processReceipt
 end
 
 return MonetizationService

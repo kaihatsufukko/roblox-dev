@@ -12,13 +12,16 @@ export type Profile = {
 	recentRewards: { number }, -- 直近の通常報酬（初勝利を除く、最大 RecentRewardsMax 件。ショップの「あと約Nラウンド」用）
 	roundsPlayed: number,
 	boostExpiresAt: number, -- 30分ZENIIブーストの有効期限（os.time の秒）。0 = なし（v2 で追加）
+	purchaseIds: { string }, -- 付与済みの Developer Product の PurchaseId（古い順、最大 PurchaseIdsMax 件。二重付与防止。v3 で追加）
 }
 
 local ProfileLogic = {}
 
--- 1: 最初の形 / 2: boostExpiresAt を追加
-ProfileLogic.Version = 2
+-- 1: 最初の形 / 2: boostExpiresAt を追加 / 3: purchaseIds を追加
+ProfileLogic.Version = 3
 ProfileLogic.RecentRewardsMax = 10
+ProfileLogic.PurchaseIdsMax = 50 -- 覚えておく PurchaseId の件数（超えたら古いものから捨てる）
+ProfileLogic.PurchaseIdMaxLength = 128 -- PurchaseId として受け付ける文字数の上限（検証用）
 
 function ProfileLogic.new(): Profile
 	return {
@@ -28,6 +31,7 @@ function ProfileLogic.new(): Profile
 		recentRewards = {},
 		roundsPlayed = 0,
 		boostExpiresAt = 0,
+		purchaseIds = {},
 	}
 end
 

@@ -88,15 +88,33 @@ function SessionDataService.applyReward(player: Player, breakdown: RewardLogic.R
 	return balance
 end
 
--- 30分ブーストを延長して新しい期限を返す（2倍パスの判定は呼ぶ側。MonetizationService.tryApplyBoost）
-function SessionDataService.extendBoost(player: Player, now: number): number?
+-- 30分ブーストの購入を付与する（延長＋PurchaseId の記録）。取り消し用の情報を返す。
+-- プロフィールが使えないときは nil。保存と結果の判定は呼ぶ側（MonetizationService.processReceipt）
+function SessionDataService.applyBoostPurchase(
+	player: Player,
+	purchaseId: string,
+	now: number
+): MonetizationLogic.PurchaseUndo?
 	local profile = SessionDataService.get(player)
 	if not profile then
 		return nil
 	end
-	local expires = MonetizationLogic.extendBoost(profile, now)
+	local expires, undo = MonetizationLogic.applyBoostPurchase(profile, purchaseId, now)
 	player:SetAttribute("BoostExpiresAt", expires)
-	return expires
+	return undo
+end
+
+-- applyBoostPurchase の取り消し（保存に失敗したとき）
+function SessionDataService.undoBoostPurchase(player: Player, undo: MonetizationLogic.PurchaseUndo)
+	local entry = entries[player]
+	local profile = if entry then entry.profile else nil
+	if not profile then
+		return
+	end
+	MonetizationLogic.undoBoostPurchase(profile, undo)
+	if player.Parent then
+		player:SetAttribute("BoostExpiresAt", profile.boostExpiresAt)
+	end
 end
 
 return SessionDataService

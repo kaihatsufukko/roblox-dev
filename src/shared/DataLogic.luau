@@ -99,6 +99,25 @@ function DataLogic.validateProfile(raw: any): (boolean, string?)
 			end
 		end
 	end
+	local ids = raw.purchaseIds
+	if ids ~= nil then
+		if type(ids) ~= "table" then
+			return false, "purchaseIds"
+		end
+		local n = #ids
+		for k, v in ids do
+			if
+				not isInteger(k)
+				or k < 1
+				or k > n
+				or type(v) ~= "string"
+				or #v == 0
+				or #v > ProfileLogic.PurchaseIdMaxLength
+			then
+				return false, "purchaseIds"
+			end
+		end
+	end
 	return true, nil
 end
 
@@ -125,6 +144,13 @@ function DataLogic.mergeDefaults(raw: { [string]: any }): ProfileLogic.Profile
 			table.insert(p.recentRewards, list[i])
 		end
 	end
+	if raw.purchaseIds ~= nil then
+		local list = raw.purchaseIds :: { string }
+		local first = math.max(1, #list - ProfileLogic.PurchaseIdsMax + 1)
+		for i = first, #list do
+			table.insert(p.purchaseIds, list[i])
+		end
+	end
 	p.version = ProfileLogic.Version
 	return p
 end
@@ -138,7 +164,13 @@ function DataLogic.copyProfile(profile: ProfileLogic.Profile): ProfileLogic.Prof
 		recentRewards = table.clone(profile.recentRewards),
 		roundsPlayed = profile.roundsPlayed,
 		boostExpiresAt = profile.boostExpiresAt,
+		purchaseIds = table.clone(profile.purchaseIds),
 	}
+end
+
+-- DataStore の名前。Studio では本番のデータを読み書きしないよう別の名前にする（監査 c4596c9 低6）
+function DataLogic.storeName(base: string, isStudio: boolean): string
+	return if isStudio then base .. "_studio" else base
 end
 
 -- ほかのサーバーがロックを持っているか（同じサーバーのロック、古いロックは持っていない扱い）

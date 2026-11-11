@@ -236,6 +236,125 @@ return function()
 		check("no profile -> no boost", not MonetizationLogic.multiplierFlags(false, nil, NOW).boostActive)
 	end
 
+	H.section("MonetizationLogic 2倍パスの3状態（監査 c4596c9 中2・低5）")
+	do
+		eq("placeholder pass -> NotOwned", MonetizationLogic.passState(nil), "NotOwned")
+		eq("placeholder ignores cache", MonetizationLogic.passState(true), "NotOwned")
+		eq("unknown", MonetizationLogic.passState(nil, 999), "Unknown")
+		eq("owned", MonetizationLogic.passState(true, 999), "Owned")
+		eq("not owned", MonetizationLogic.passState(false, 999), "NotOwned")
+
+		check("prompt when NotOwned", MonetizationLogic.canPromptBoost("NotOwned", true, 777))
+		check("no prompt when Unknown", not MonetizationLogic.canPromptBoost("Unknown", true, 777))
+		check("no prompt when Owned", not MonetizationLogic.canPromptBoost("Owned", true, 777))
+		check("no prompt when data not ready", not MonetizationLogic.canPromptBoost("NotOwned", false, 777))
+		check("no prompt with placeholder product", not MonetizationLogic.canPromptBoost("NotOwned", true))
+
+		check("reward: Owned -> pass", MonetizationLogic.passForReward("Owned"))
+		check("reward: Unknown -> no pass", not MonetizationLogic.passForReward("Unknown"))
+		check("reward: NotOwned -> no pass", not MonetizationLogic.passForReward("NotOwned"))
+
+		check("merge: late false keeps true", MonetizationLogic.mergePassCheck(true, false))
+		check("merge: unknown -> false", not MonetizationLogic.mergePassCheck(nil, false))
+		check("merge: unknown -> true", MonetizationLogic.mergePassCheck(nil, true))
+		check("merge: false -> true", MonetizationLogic.mergePassCheck(false, true))
+	end
+
+	H.section("MonetizationLogic ProcessReceipt（監査 c4596c9 中4）")
+	do
+		local BOOST = 777
+		local p = ProfileLogic.new()
+		local function act(productId: any, purchaseId: any, profile: any, canSave: boolean): (string, string?)
+			return MonetizationLogic.receiptAction(productId, purchaseId, profile, canSave, BOOST)
+		end
+		eq("apply new purchase", (act(BOOST, "P1", p, true)), "Apply")
+		local a, why = act(BOOST, "P1", nil, true)
+		check("not loaded -> retry", a == "Retry" and why == "not_loaded")
+		local b, why2 = act(BOOST, "P1", p, false)
+		check("cannot save -> retry", b == "Retry" and why2 == "not_loaded")
+		local c, why3 = act(12345, "P1", p, true)
+		check("unknown product -> retry", c == "Retry" and why3 == "unknown_product")
+		local d, why4 = MonetizationLogic.receiptAction(0, "P1", p, true)
+		check("placeholder product -> retry", d == "Retry" and why4 == "unknown_product")
+		eq("empty purchase id -> retry", (act(BOOST, "", p, true)), "Retry")
+		eq("non-string purchase id -> retry", (act(BOOST, 5, p, true)), "Retry")
+
+		-- 付与と記録は同時。同じ購入は二重付与しない
+		local expires, undo = MonetizationLogic.applyBoostPurchase(p, "P1", NOW)
+		eq("granted 30 min", expires, NOW + 1800)
+		check("purchase recorded", MonetizationLogic.hasPurchase(p, "P1"))
+		eq("same purchase -> already granted", (act(BOOST, "P1", p, true)), "AlreadyGranted")
+		eq("recorded but cannot save now -> retry", (act(BOOST, "P1", p, false)), "Retry")
+		eq("other purchase -> apply", (act(BOOST, "P2", p, true)), "Apply")
+
+		-- 保存に失敗したら取り消す（期限・記録とも元どおり）
+		MonetizationLogic.undoBoostPurchase(p, undo)
+		eq("undo restores expiry", p.boostExpiresAt, 0)
+		check("undo removes purchase id", not MonetizationLogic.hasPurchase(p, "P1") and #p.purchaseIds == 0)
+		eq("after undo -> apply again", (act(BOOST, "P1", p, true)), "Apply")
+
+		-- 有効中のブーストへの延長を取り消しても、前の期限に戻る
+		local q = ProfileLogic.new()
+		MonetizationLogic.applyBoostPurchase(q, "A", NOW)
+		local _, undoB = MonetizationLogic.applyBoostPurchase(q, "B", NOW + 600)
+		eq("stacked", q.boostExpiresAt, NOW + 3600)
+		MonetizationLogic.undoBoostPurchase(q, undoB)
+		check("undo stacked -> previous", q.boostExpiresAt == NOW + 1800 and #q.purchaseIds == 1 and q.purchaseIds[1] == "A")
+
+		-- 上限件数を超えたら古いものから捨てる。取り消すと捨てたものも戻る
+		local r = ProfileLogic.new()
+		for i = 1, ProfileLogic.PurchaseIdsMax do
+			MonetizationLogic.applyBoostPurchase(r, `id{i}`, NOW)
+		end
+		eq("full list", #r.purchaseIds, ProfileLogic.PurchaseIdsMax)
+		local _, undoC = MonetizationLogic.applyBoostPurchase(r, "newest", NOW)
+		check("oldest dropped", #r.purchaseIds == ProfileLogic.PurchaseIdsMax and r.purchaseIds[1] == "id2" and not MonetizationLogic.hasPurchase(r, "id1"))
+		check("newest kept", r.purchaseIds[#r.purchaseIds] == "newest")
+		MonetizationLogic.undoBoostPurchase(r, undoC)
+		check("undo puts dropped back", r.purchaseIds[1] == "id1" and #r.purchaseIds == ProfileLogic.PurchaseIdsMax and not MonetizationLogic.hasPurchase(r, "newest"))
+
+		-- 保存の往復・読み込みで記録が残る
+		local saved = roundTrip(DataLogic.copyProfile(r))
+		check("purchase ids survive JSON", #saved.purchaseIds == ProfileLogic.PurchaseIdsMax and saved.purchaseIds[1] == "id1")
+		local loaded = DataLogic.decideLoad({ profile = saved, saveCount = 3 }, JOB, NOW)
+		check("purchase ids survive load", loaded.ok and MonetizationLogic.hasPurchase((loaded.record :: any).profile, "id1"))
+		local copy = DataLogic.copyProfile(r)
+		table.insert(copy.purchaseIds, "x")
+		check("copyProfile is deep for purchaseIds", not MonetizationLogic.hasPurchase(r, "x"))
+	end
+
+	H.section("DataLogic purchaseIds の検証・移行（Version 3）")
+	do
+		eq("version 3", ProfileLogic.Version, 3)
+		check("v2 profile (no purchaseIds) valid", (DataLogic.validateProfile({ version = 2, zenii = 5, boostExpiresAt = 10 })))
+		local m = DataLogic.mergeDefaults({ version = 2, zenii = 5, boostExpiresAt = 10 })
+		check("v2 -> empty purchaseIds", #m.purchaseIds == 0 and m.boostExpiresAt == 10 and m.version == 3)
+		local function reason(raw: any): string?
+			local _, why = DataLogic.validateProfile(raw)
+			return why
+		end
+		check("purchaseIds strings ok", reason({ purchaseIds = { "a", "b" } }) == nil)
+		eq("purchaseIds not table", reason({ purchaseIds = "a" }), "purchaseIds")
+		eq("purchaseIds number", reason({ purchaseIds = { 1 } }), "purchaseIds")
+		eq("purchaseIds empty string", reason({ purchaseIds = { "" } }), "purchaseIds")
+		eq("purchaseIds map", reason({ purchaseIds = { x = "a" } }), "purchaseIds")
+		eq("purchaseIds too long", reason({ purchaseIds = { string.rep("a", ProfileLogic.PurchaseIdMaxLength + 1) } }), "purchaseIds")
+		local long = {}
+		for i = 1, ProfileLogic.PurchaseIdsMax + 5 do
+			long[i] = `p{i}`
+		end
+		local t = DataLogic.mergeDefaults({ purchaseIds = long })
+		check("purchaseIds truncated to newest", #t.purchaseIds == ProfileLogic.PurchaseIdsMax and t.purchaseIds[1] == "p6")
+		check("purchaseIds not shared", t.purchaseIds ~= long)
+	end
+
+	H.section("DataLogic.storeName（Studio は別の DataStore。監査 c4596c9 低6）")
+	do
+		eq("live name", DataLogic.storeName("PlayerData_v1", false), "PlayerData_v1")
+		eq("studio name", DataLogic.storeName("PlayerData_v1", true), "PlayerData_v1_studio")
+		check("studio differs from live", DataLogic.storeName(GameConfig.Data.StoreName, true) ~= GameConfig.Data.StoreName)
+	end
+
 	H.section("倍率は点数・順位にかけない")
 	do
 		local players = {
