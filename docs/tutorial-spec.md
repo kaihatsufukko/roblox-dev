@@ -791,7 +791,9 @@ GameConfig.RateLimits.TutorialDone = 1 -- （仮）
 | 1 | §7 H3（はじめて場外にされた）・H4（はじめて自分で落ちた） | ラグドール中・チャージ中でも出す。ほかの止める条件（Playing 以外、不参加、観戦、残り10秒、GO 直後、1ラウンドの上限）はそのまま効く | 場外の瞬間は `Ragdolled` 属性がまだ true のことがあり、止めると H3 が出なくなるため（`TutorialHintLogic.luau` 冒頭） |
 | 2 | §2.4 自動で出すかどうか | セッションの最初に1回だけ決める。`WaitingLock` のあと読めても、そのセッションでは自動で出さない | `WaitingLock` になる人は前に遊んだことがある人なので（`TutorialController.luau` 冒頭） |
 | 3 | §3.3 Countdown で閉じるとき | 画面全体の暗転ではなく、パネルを0.2秒で小さくして消す | 画面全体に CanvasGroup を置かないため |
-| 4 | §9 仮の画像のあいだの代用表示 | `btn_help` は「？」、`icon_hint` は「！」。`icon_mouse_left`・`icon_touch_hold` は代用なし | 操作の文字や投げるボタンの小さい絵がいつも横に出ているため |
+| 4 | §2.4 自動で出すかどうか | `Loaded` でも `TutorialDone` 属性がまだ届いていなければ「待つ」 | 属性の届く順番がずれることがあるため |
+| 5 | §12 モジュールの分け方 | `SessionDataService` は変えない。属性は `TutorialService` が書く | 「入口だけ足す」は要らなかった |
+| 6 | §7 GO 直後の止める条件 | Playing の途中で入った人は、入った時刻を GO として数える | 途中から入った人にもヒントを出すため |
 
-ほかにもスクリプターが「仕様と違う」と挙げた点があれば、この表に足す。
+メモ: 仮の画像のあいだ、`btn_help` は「？」、`icon_hint` は「！」の文字で代わりに出す（仕様からの変更ではなく、仮の表示）。`icon_mouse_left`・`icon_touch_hold` は代用なし。
 
