@@ -4,7 +4,9 @@
 --
 --   - Game Pass（2倍パス "double_pass"・ネオンスキンセット "neon_set"）: 所持は「持っている / 持っていない / わからない」の3つ
 --     （MonetizationLogic.PassState）。参加時にキーごとに UserOwnsGamePassAsync を pcall で確認してキャッシュ
---     （失敗したら間隔をあけて数回やり直す）。PromptGamePassPurchaseFinished でも Owned にする（遅れて来た false で消さない）。
+--     （失敗したら間隔をあけて数回やり直す）。PromptGamePassPurchaseFinished の wasPurchased だけでは Owned にせず、
+--     裏で UserOwnsGamePassAsync を聞き直して true なら Owned（その間は Unknown。PassChecker.confirmPurchase）。
+--     一度 Owned になったら遅れて来た false で消さない。
 --     所持は保存データに書かない（毎回 Roblox に聞く。§4.3）。わからない間に必要になったら裏で確認し直す（待たない）
 --   - 2倍パスが「わからない」: ブーストの購入画面は出さない、報酬の倍率は「持っていない」扱い（Heartbeat の中なので待たない。監査 2-2）。
 --     そのラウンドの差額は pendingPassBonus に貯め、あとで Owned と確定したら ZENII に足し、NotOwned なら捨てる
@@ -13,7 +15,9 @@
 --   - ProcessReceipt（30分ブースト・ZENIIパック）: ReceiptFlow.process。PurchaseId をプロフィールに記録して二重付与しない。
 --     データの読み込み中は最大 ReceiptDataWaitMax 秒待つ。すぐ保存（DataService.saveNow）が成功してから PurchaseGranted、
 --     失敗したら取り消して NotProcessedYet（Roblox があとで再試行する）。パックに倍率・プライベート係数はかけない。
---     2倍パス所持者のブースト購入も断らずに付与する
+--     2倍パス所持者のブースト購入も断らずに付与する。付与して保存できたら、別の DataStore「PurchaseLog」
+--     （Studio は _studio 付き）に記録する（PurchaseLog。失敗しても購入は止めない）。返金で ZENII は引かない
+--     （その処理は作らない。§12.1）
 --   - GameConfig.Monetization の ID が仮 ID（0）の間は、所持なし・販売なし・レシートは知らない商品として NotProcessedYet
 --
 -- Player の属性（表示用。ショップ UI はこれを見てボタンを出す／隠す）:
@@ -26,14 +30,17 @@
 -- Remote:
 --   RobuxGranted (RemoteEvent S->C) { kind = "pack" | "boost" | "pass", key, zenii?, balance?, boostExpiresAt? }（§8.1）
 
+local DataStoreService = game:GetService("DataStoreService")
 local MarketplaceService = game:GetService("MarketplaceService")
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local RunService = game:GetService("RunService")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared:WaitForChild("GameConfig"))
 local MonetizationLogic = require(Shared:WaitForChild("MonetizationLogic"))
 local PassChecker = require(Shared:WaitForChild("PassChecker"))
+local PurchaseLog = require(Shared:WaitForChild("PurchaseLog"))
 local ReceiptFlow = require(Shared:WaitForChild("ReceiptFlow"))
 
 local DataService = require(script.Parent.DataService)
@@ -209,8 +216,40 @@ function MonetizationService.recordUnknownPassReward(player: Player, shortfall: 
 	settlePassBonus(player, stateOf(player, "double_pass"), false)
 end
 
--- 保存が成功したあと: 属性を新しい値にして、クライアントに知らせる
+-- 購入の記録（§12.1）の DataStore。初めて書くときに取る（Studio は _studio 付き）
+local purchaseLogStore: DataStore? = nil
+local function getPurchaseLogStore(): DataStore
+	if purchaseLogStore == nil then
+		purchaseLogStore = DataStoreService:GetDataStore(PurchaseLog.storeName(RunService:IsStudio()))
+	end
+	return purchaseLogStore :: DataStore
+end
+
+-- 付与して保存が成功した購入を PurchaseLog に1件書く（裏で。失敗しても購入は止めない。pcall＋警告、3回まで）。
+-- 返金されても ZENII は引かない（記録だけ。プロデューサー決定）
+local function writePurchaseLog(userId: number, info: ReceiptFlow.GrantInfo)
+	local entry = PurchaseLog.entry(userId, info :: any, os.time())
+	task.spawn(function()
+		PurchaseLog.write(entry, {
+			write = function(key: string, value: PurchaseLog.Entry)
+				getPurchaseLogStore():SetAsync(key, value, { userId })
+			end,
+			wait = function(seconds: number)
+				task.wait(seconds)
+			end,
+			log = function(message: string)
+				warn(`[MonetizationService] {message}`)
+			end,
+		})
+	end)
+end
+
+-- 保存が成功したあと: 購入を記録し、属性を新しい値にして、クライアントに知らせる
 local function onReceiptGranted(player: any, info: ReceiptFlow.GrantInfo)
+	local okLog, errLog = pcall(writePurchaseLog, player.UserId, info)
+	if not okLog then
+		warn(`[MonetizationService] 購入の記録を始められなかった {info.purchaseId}: {errLog}`)
+	end
 	if not isPresent(player) then
 		return
 	end
@@ -295,16 +334,20 @@ local function onGamePassPurchased(player: Player, passId: any, wasPurchased: bo
 	end
 	for _, key in PASS_KEYS do
 		if passId == PASS_IDS[key]() then
-			local wasOwned = stateOf(player, key) == "Owned"
-			if key == "double_pass" and not wasOwned then
-				-- 今買えた = それまでは持っていなかった: 「わからない」の間に貯めた差額は捨てる
-				settlePassBonus(player, "NotOwned", true)
-			end
-			checker:markPurchased(player, key)
-			publish(player)
-			if not wasOwned then
-				fireGranted(player, { kind = "pass", key = key })
-			end
+			-- wasPurchased だけでは Owned にしない（監査 中2）。裏で UserOwnsGamePassAsync を聞き直し、true なら Owned。
+			-- 確かめている間は Unknown（失敗・false は少し待ってやり直す。PassChecker.confirmPurchase）
+			task.spawn(function()
+				local newlyOwned = checker:confirmPurchase(player, key, function()
+					if key == "double_pass" then
+						-- 今買えた = それまでは持っていなかった: 「わからない」の間に貯めた差額は捨てる
+						-- （Owned にする前に捨てる。Owned にした後の publish で精算されないように）
+						settlePassBonus(player, "NotOwned", true)
+					end
+				end)
+				if newlyOwned and isPresent(player) then
+					fireGranted(player, { kind = "pass", key = key })
+				end
+			end)
 			return
 		end
 	end

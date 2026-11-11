@@ -25,6 +25,7 @@ DataService.start() -- 読み込み・保存（SessionDataService につなぐ�
 MonetizationService.start() -- 2倍パスの所持確認・ブースト
 RewardService.setMultiplierProvider(MonetizationService.multiplierFlags)
 RewardService.setOnPassUnknownReward(MonetizationService.recordUnknownPassReward) -- 2倍パスの差額を貯める
+RewardService.setPassesProvider(ShopService.passesOf) -- 称号の表示（Game Pass の所持は省略できない）
 ScoreService.start()
 RagdollService.start()
 HitService.start()

@@ -402,8 +402,10 @@ local function show(payload: any)
 					TweenService:Create(s, TweenInfo.new(0.25), { Scale = 1 }):Play()
 				end
 			end)
-		elseif r.passUnknown == true then
-			rewardLine("（2倍パスを確認できなかったため今回は倍率なし）", C.InkSub)
+		end
+		-- ブースト中（倍率の行がある）でも、2倍パスを確認できなかったことは知らせる
+		if r.passUnknown == true then
+			rewardLine(UiFormat.passUnknownText(mult), C.InkSub)
 		end
 		-- 合計（4.5〜5.3 でカウントアップ）
 		local totalRow = Instance.new("Frame")

@@ -73,9 +73,9 @@
 
 | 項目 | 今のコード |
 |---|---|
-| 2倍パスの所持 | 入室時に `UserOwnsGamePassAsync` を pcall。失敗したら 5 秒あけて最大 3 回（`CHECK_ATTEMPTS` / `CHECK_RETRY_DELAY`）。`PromptGamePassPurchaseFinished` でも `Owned` に。遅れて来た false で true を消さない（`mergePassCheck`） |
+| 2倍パスの所持 | 入室時に `UserOwnsGamePassAsync` を pcall。失敗したら 5 秒あけて最大 3 回（`CHECK_ATTEMPTS` / `CHECK_RETRY_DELAY`）。`PromptGamePassPurchaseFinished` の `wasPurchased` だけでは `Owned` にせず、`UserOwnsGamePassAsync` を聞き直して true なら `Owned`（その間は `Unknown`、失敗・false は 5 秒あけて最大 5 回。`PassChecker.confirmPurchase`。監査 中2）。遅れて来た false で true を消さない（`mergePassCheck`） |
 | 30分ブーストの ProcessReceipt | `receiptAction` で判定 → `applyBoostPurchase`（延長＋`PurchaseId` 記録）→ `DataService.saveNow` → 成功で `PurchaseGranted`、失敗で `undoBoostPurchase` して `NotProcessedYet` |
-| `PurchaseId` の記録 | `profile.purchaseIds`（古い順、最大 `ProfileLogic.PurchaseIdsMax = 50` 件。超えたら古いものから捨てる。1件 128 文字まで） |
+| `PurchaseId` の記録 | `profile.purchaseIds`（古い順、最大 `ProfileLogic.PurchaseIdsMax = 150` 件。超えたら古いものから捨てる。1件 128 文字まで） |
 | 同じ人の購入を1つずつ | `receiptBusy[userId]` |
 | パック・ネオンセット | `ShopCatalog.RobuxProducts` に載っているが `granted = false`（付与処理なし）なので、本物の ID を入れても購入画面を出さない |
 | 2倍パスを確かめられなかったラウンド | 等倍で計算し、結果画面に `passUnknown = true` で「（2倍パスを確認できなかったため今回は倍率なし）」。d26a422 までは差額を **あとで足さなかった**（これが (C) の監査の指摘）。6afd624 で、差額を `profile.pendingPassBonus` に貯めて、確認できたら足すようになった（§5） |
@@ -151,9 +151,9 @@ Roblox が ProcessReceipt(receipt) を呼ぶ
 | 項目 | 決めごと |
 |---|---|
 | 置き場所 | 【既存】`profile.purchaseIds`（ブースト・パック共通の1つの表） |
-| 上限 | 【既存】`ProfileLogic.PurchaseIdsMax = 50` 件のまま |
+| 上限 | `ProfileLogic.PurchaseIdsMax = 150` 件（監査・低で 50 から増やした。版は v4 のまま。件数が多いデータを読み込みで失敗にはしない。新しい方から 150 件だけ残す） |
 | 上限を超えたら | 【既存】古い順に捨てる（表の先頭から）。捨てたものは取り消し用に覚えておき、保存失敗のときは先頭に戻す |
-| 50 件で足りる理由 | Roblox が同じ購入をもう一度送ってくるのは「渡したのに `PurchaseGranted` が Roblox に届かなかった」とき（保存の直後にサーバーが落ちた等）だけで、その購入は記録の中で一番新しい側にある。50 回の購入より前の番号がもう一度届くことは考えにくい |
+| 150 件で足りる理由 | Roblox が同じ購入をもう一度送ってくるのは「渡したのに `PurchaseGranted` が Roblox に届かなかった」とき（保存の直後にサーバーが落ちた等）だけで、その購入は記録の中で一番新しい側にある。150 回の購入より前の番号がもう一度届くことは考えにくい（1件 128 文字までなので最大でも約 19KB） |
 | 文字数 | 【既存】1件 128 文字まで（`PurchaseIdMaxLength`）。超えるものは #1 で断る |
 | 同じ番号 | 記録する前に必ず ⑥ で調べるので、表に同じ番号は2つ入らない |
 

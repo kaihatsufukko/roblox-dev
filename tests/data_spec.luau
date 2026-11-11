@@ -342,6 +342,12 @@ return function()
 		for i = 1, ProfileLogic.PurchaseIdsMax + 5 do
 			long[i] = `p{i}`
 		end
+		check("purchaseIds over max is not rejected (no count check)", reason({ purchaseIds = long }) == nil)
+		local huge = {}
+		for i = 1, 1000 do
+			huge[i] = `h{i}`
+		end
+		check("purchaseIds 1000 still loads", reason({ purchaseIds = huge }) == nil)
 		local t = DataLogic.mergeDefaults({ purchaseIds = long })
 		check("purchaseIds truncated to newest", #t.purchaseIds == ProfileLogic.PurchaseIdsMax and t.purchaseIds[1] == "p6")
 		check("purchaseIds not shared", t.purchaseIds ~= long)

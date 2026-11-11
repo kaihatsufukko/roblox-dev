@@ -133,15 +133,15 @@ return function()
 		local ok, _, entry = ShopLogic.canPurchase(p, "skin_ball_melon")
 		check("returns catalog entry", ok and entry ~= nil and (entry :: any).priceCoins == 150)
 		eq("balance after buy", ShopLogic.applyPurchase(p, entry :: any), 850)
-		check("now owned", ShopLogic.isOwned(p, entry :: any) and p.owned[1] == "skin_ball_melon")
+		check("now owned", ShopLogic.isOwned(p, entry :: any, {}) and p.owned[1] == "skin_ball_melon")
 		eq("already owned", code("skin_ball_melon"), "already_owned")
 		p.zenii = 1200
 		eq("exact balance ok", code("skin_ball_neon"), "ok")
-		check("free items always owned", ShopLogic.isOwned(ProfileLogic.new(), ShopCatalog.get("emote_wave") :: any))
-		local ownedIds = ShopLogic.ownedIds(p)
+		check("free items always owned", ShopLogic.isOwned(ProfileLogic.new(), ShopCatalog.get("emote_wave") :: any, {}))
+		local ownedIds = ShopLogic.ownedIds(p, {})
 		check("ownedIds include free + bought", table.find(ownedIds, "land_dust") ~= nil and table.find(ownedIds, "title_rookie") ~= nil and table.find(ownedIds, "skin_ball_melon") ~= nil)
 		p.owned = { "skin_ball_melon", "removed_item" }
-		check("ownedIds skip unknown ids", table.find(ShopLogic.ownedIds(p), "removed_item") == nil)
+		check("ownedIds skip unknown ids", table.find(ShopLogic.ownedIds(p, {}), "removed_item") == nil)
 	end
 
 	H.section("ShopLogic.canEquip / applyEquip / equippedState")
@@ -197,7 +197,7 @@ return function()
 		q.equippedLanding = "land_rainbow"
 		q.equippedTitle = "gone"
 		q.owned = { "skin_ball_melon" }
-		local st = ShopLogic.equippedState(q)
+		local st = ShopLogic.equippedState(q, {})
 		check("unowned skin ignored", st.skins.Ball == nil)
 		check("skin on wrong item ignored", st.skins.Crate == nil and st.skins.Barrel == nil)
 		check("unowned landing -> default", st.landing == "land_dust")

@@ -12,7 +12,8 @@
 --     SaveWorkers 人分ずつ保存する（SaveQueueLogic）。同じ物の再装備など変わっていなければ印も付けない
 --   - 退出時（ロックを外す）の保存は順番待ちの先頭に入れる。AutoSaveInterval ごとに全員を順番待ちに入れる（ロックの更新）
 --   - saveNow はすぐ保存（Robux の購入 ProcessReceipt 用）
---   - game:BindToClose で全員分をロックを外して保存し（印の付いたデータも含む）、終わるまで待つ（上限 CloseTimeout 秒）
+--   - game:BindToClose: 順番待ちのまだ始まっていない保存を取り出し（SaveQueueLogic.takeAll）、退出待ちの人も含めて
+--     全員を同時にロックを外して保存し（印の付いたデータも含む）、終わるまで待つ（上限 CloseTimeout 秒）
 --   - Studio で DataStore が使えない（API アクセス無効・未公開）ときはメモリだけで動く（保存しない）
 --   - Studio で DataStore が使えるときは、本番とは別の DataStore（StoreName .. "_studio"）を使う
 --   - Studio だけ、読み込んだ ZENII が DataLogic.StudioZeniiFloor 未満なら引き上げる（applyStudioZeniiFloor。本番では効かない）
@@ -134,8 +135,9 @@ local function updateOnce(userId: number, transform: (any) -> any?): (boolean, s
 	return ok, if ok then nil else tostring(err)
 end
 
--- 保存（release = true ならロックを外す）。成功したら true
-local function saveState(player: Player, state: PlayerState, release: boolean): boolean
+-- 保存（release = true ならロックを外す）。成功したら true。
+-- deadline（os.clock の時刻）があれば、それを過ぎる待ちはせずにやり直しをやめる（サーバー終了時）
+local function saveState(player: Player, state: PlayerState, release: boolean, deadline: number?): boolean
 	while state.saving do
 		task.wait()
 	end
@@ -172,7 +174,11 @@ local function saveState(player: Player, state: PlayerState, release: boolean): 
 		if not DataLogic.shouldRetry(reason, attempt) then
 			break
 		end
-		task.wait(DataLogic.retryDelay(attempt))
+		local delay = DataLogic.retryDelay(attempt)
+		if deadline and os.clock() + delay > deadline then
+			break
+		end
+		task.wait(delay)
 	end
 	if saved and release then
 		setStatus(player, state, "Released")
@@ -335,31 +341,42 @@ local function onClose()
 	if mode ~= "DataStore" then
 		return
 	end
-	-- 順番待ちを使わず全員分を同時に、ロックを外して保存する（印の付いたデータもここで書かれる）。
-	-- 退出処理で順番待ちに入っている人（releasing）はそちらで書く
-	local pending = 0
-	for player, state in states do
-		if DataLogic.canSave(state.status) and not state.releasing then
-			pending += 1
-			task.spawn(function()
-				saveState(player, state, true)
-				pending -= 1
-			end)
-		end
-	end
-	-- 全員分（PlayerRemoving 側で保存中のものも含む）が終わるまで待つ
 	local deadline = os.clock() + cfg.CloseTimeout
-	while os.clock() < deadline do
-		local busy = pending > 0
-		for _, state in states do
-			if state.saving or state.releasing then
-				busy = true
+	-- 順番待ちのまだ始まっていない保存（退出時の release も含む）を取り出す。ワーカー（SaveWorkers 人ずつ）に
+	-- 任せると、人数が多いとき CloseTimeout に間に合わない（監査 中3）。ここで全員を同時に保存する
+	local taken = SaveQueueLogic.takeAll(scheduler)
+	local targets: { [PlayerState]: boolean } = {}
+	for _, state in states do
+		targets[state] = true
+	end
+	for _, state in leaving do
+		targets[state] = true -- 退出して release を待っていた人
+	end
+	for _, job in taken do
+		targets[job.key :: PlayerState] = true
+	end
+	-- 全員を同時に、ロックを外して保存する（印の付いたデータもここで書かれる）。
+	-- ワーカーがもう書いている最中の人は、saveState がそれを待ってから見る（ロックを外せていれば Released なので何もしない。
+	-- 失敗していればここでもう一度外す）。保存できない状態（Failed / Lost / Released / メモリだけ）は何もしない
+	local pending = 0
+	for state in targets do
+		pending += 1
+		task.spawn(function()
+			local ok, err = pcall(saveState, state.player, state, true, deadline)
+			if not ok then
+				warn(`[DataService] 終了時の保存でエラー {state.userId}: {err}`)
+				state.saving = false
 			end
-		end
-		if not busy and next(leaving) == nil then
-			break
-		end
+			state.releasing = false -- 退出処理（releaseAndWait）の待ちを終える
+			pending -= 1
+		end)
+	end
+	-- 全員分が終わるまで待つ（上限 CloseTimeout 秒。Roblox の猶予は 30 秒）
+	while pending > 0 and os.clock() < deadline do
 		task.wait(0.1)
+	end
+	if pending > 0 then
+		warn(`[DataService] 終了時の保存が {cfg.CloseTimeout} 秒で終わらなかった人数: {pending}`)
 	end
 end
 

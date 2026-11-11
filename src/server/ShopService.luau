@@ -52,9 +52,11 @@ local function phaseOk(): boolean
 end
 
 -- Game Pass の所持（Owned のときだけ true。所持は保存データではなく MonetizationService のキャッシュ）
-local function passesOf(player: Player): { [string]: boolean }
+-- （RewardService の称号の表示にも使う。待たない）
+local function passesOf(player: Player): ShopLogic.Passes
 	return ShopLogic.passesFromStates(MonetizationService.passStates(player))
 end
+ShopService.passesOf = passesOf
 
 -- 所持・装備をクライアントに送る（データが使えないときは送らない）
 function ShopService.pushProfile(player: Player, reason: string)

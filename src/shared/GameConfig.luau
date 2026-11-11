@@ -266,6 +266,11 @@ GameConfig.Monetization = {
 	-- （仮）ProcessReceipt でデータの読み込み（Loading / WaitingLock）を待つ上限（秒）。
 	-- ロック待ちの上限 Data.LockWaitMax（330）より少し長くする（purchase-grant-spec.md §2.3）
 	ReceiptDataWaitMax = 360,
+	-- Robux 購入の記録（purchase-grant-spec.md §12.1）。プレイヤーの保存データとは別の DataStore。
+	-- Studio では PurchaseLogStoreName .. "_studio"（DataLogic.storeName）
+	PurchaseLogStoreName = "PurchaseLog",
+	PurchaseLogAttempts = 3, -- 書き込みに失敗したらやり直す回数（購入は取り消さない）
+	PurchaseLogRetryDelay = 5, -- やり直す間隔（秒）
 }
 
 -- ショップ（ui-spec.md §2）。価格は ShopCatalog（economy-and-shop.md の確定値）

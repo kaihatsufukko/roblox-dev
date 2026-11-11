@@ -53,6 +53,12 @@ export type GrantInfo = {
 	zenii: number?, -- パックで足した量
 	balance: number?, -- パックを足したあとの残高
 	boostExpiresAt: number?, -- ブーストの新しい期限
+	-- 購入の記録（PurchaseLog、§12.1）用。付与の直前・直後の値（保存を待つ間のラウンド報酬は入らない）
+	amount: number, -- ZENII の枚数、ブーストは秒数
+	zeniiBefore: number,
+	zeniiAfter: number,
+	boostExpiresBefore: number,
+	boostExpiresAfter: number,
 }
 
 export type Decision = "Granted" | "NotYet"
@@ -85,18 +91,31 @@ local function grant(receipt: { [string]: any }, deps: Deps, player: any): (Deci
 	end
 
 	-- ⑦ 渡す＋記録（同じ表に同時に）。取り消しは同じ表に対して行う（途中で get() が nil になっても戻せるように）
-	local info: GrantInfo = { kind = product.kind, key = product.key, purchaseId = purchaseId }
+	local info: GrantInfo = {
+		kind = product.kind,
+		key = product.key,
+		purchaseId = purchaseId,
+		amount = 0,
+		zeniiBefore = profile.zenii,
+		zeniiAfter = profile.zenii,
+		boostExpiresBefore = profile.boostExpiresAt,
+		boostExpiresAfter = profile.boostExpiresAt,
+	}
 	local undo: MonetizationLogic.PurchaseUndo
 	if product.kind == "pack" then
 		local balance
 		balance, undo = MonetizationLogic.applyPackPurchase(profile, purchaseId, product.zenii :: number)
 		info.zenii = product.zenii
 		info.balance = balance
+		info.amount = product.zenii :: number
 	else
 		local expires
 		expires, undo = MonetizationLogic.applyBoostPurchase(profile, purchaseId, deps.now())
 		info.boostExpiresAt = expires
+		info.amount = GameConfig.Monetization.BoostDurationSeconds
 	end
+	info.zeniiAfter = profile.zenii
+	info.boostExpiresAfter = profile.boostExpiresAt
 
 	-- ⑧ すぐ保存。save がエラーを投げても取り消す
 	local okSave, saved = pcall(deps.save, player)

@@ -55,20 +55,21 @@ export type Passes = { [string]: boolean }
 -- Game Pass の所持の3状態（キー -> 状態）。装備の判定で Unknown を「確認中」と区別するのに使う
 export type PassStates = { [string]: PassState }
 
--- 持っているか。
---   Game Pass の物（entry.pass）: passes[entry.pass] == true のときだけ（priceCoins = 0 でも無料ではない。
+-- 持っているか。passes は省略できない（渡し忘れても Game Pass の物は「持っていない」になる向き。監査 中1）。
+--   Game Pass の物（entry.pass）: 最初に見る。passes[entry.pass] == true のときだけ（priceCoins = 0 でも無料ではない。
 --     保存データの owned に id が紛れ込んでいても見ない。所持は保存しない purchase-grant-spec.md §4.3）
 --   無料の標準品: 常に所持
 --   それ以外: 保存データの owned にある
-function ShopLogic.isOwned(profile: ProfileLogic.Profile, entry: ShopCatalog.ShopEntry, passes: Passes?): boolean
+-- Game Pass の物を見ない所（ZENII の購入など）でも {} を渡す
+function ShopLogic.isOwned(profile: ProfileLogic.Profile, entry: ShopCatalog.ShopEntry, passes: Passes): boolean
 	if entry.pass ~= nil then
-		return passes ~= nil and passes[entry.pass] == true
+		return type(passes) == "table" and passes[entry.pass] == true
 	end
 	return ShopCatalog.isFree(entry) or table.find(profile.owned, entry.id) ~= nil
 end
 
 -- 所持品の id（無料の標準品・持っている Game Pass の物を含む。カタログに無い id は出さない）
-function ShopLogic.ownedIds(profile: ProfileLogic.Profile, passes: Passes?): { string }
+function ShopLogic.ownedIds(profile: ProfileLogic.Profile, passes: Passes): { string }
 	local out = {}
 	for _, entry in ShopCatalog.Entries do
 		if ShopLogic.isOwned(profile, entry, passes) then
@@ -87,7 +88,7 @@ function ShopLogic.canPurchase(profile: ProfileLogic.Profile, itemId: any): (boo
 	if entry == nil or entry.pass ~= nil or entry.priceCoins <= 0 then
 		return false, "not_found", nil -- 無い／Game Pass の物（ZENII では買えない）／無料の標準品（買う物ではない）
 	end
-	if ShopLogic.isOwned(profile, entry) then
+	if ShopLogic.isOwned(profile, entry, {}) then -- Game Pass の物は上で断っている
 		return false, "already_owned", entry
 	end
 	if profile.zenii < entry.priceCoins then
@@ -140,7 +141,7 @@ function ShopLogic.canEquip(
 		end
 		return false, "not_owned", entry
 	end
-	if not ShopLogic.isOwned(profile, entry) then
+	if not ShopLogic.isOwned(profile, entry, ShopLogic.passesFromStates(passStates)) then
 		return false, "not_owned", entry
 	end
 	return true, "ok", entry
@@ -191,7 +192,7 @@ end
 -- 今の装備（保存データの値のうち、カタログにあって所持しているものだけ。それ以外は標準に戻す）。
 -- 返す表から外すだけで、保存データ（profile.equippedSkins）の値は消さない（Game Pass が Unknown の間も残り、
 -- Owned と確認できたら自動で戻る。purchase-grant-spec.md §4.3）
-function ShopLogic.equippedState(profile: ProfileLogic.Profile, passes: Passes?): EquippedState
+function ShopLogic.equippedState(profile: ProfileLogic.Profile, passes: Passes): EquippedState
 	local skins = {}
 	for target, id in profile.equippedSkins do
 		local entry = ShopCatalog.get(id)
@@ -250,11 +251,11 @@ function ShopLogic.roundsText(shortfall: number, average: number?): string
 end
 
 -- ProfileUpdated の中身（ui-spec.md §5.2）
-function ShopLogic.profileView(profile: ProfileLogic.Profile, reason: string, passes: { [string]: boolean }?): ProfileView
+function ShopLogic.profileView(profile: ProfileLogic.Profile, reason: string, passes: Passes): ProfileView
 	return {
 		reason = reason,
 		owned = ShopLogic.ownedIds(profile, passes),
-		passes = passes or {},
+		passes = if type(passes) == "table" then passes else {},
 		equipped = ShopLogic.equippedState(profile, passes),
 		rewardAverage = ShopLogic.rewardAverage(profile),
 	}

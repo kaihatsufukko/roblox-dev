@@ -58,6 +58,20 @@ function RewardService.setMultiplierProvider(provider: (Player) -> MultiplierFla
 	multiplierProvider = provider
 end
 
+-- Game Pass の所持（キー -> Owned なら true。待たない）。称号の表示（ShopLogic.equippedState）に渡す。
+-- init.server.luau で ShopService.passesOf に差し替える。差し替える前は何も持っていない扱い（{}）
+local passesProvider: (Player) -> ShopLogic.Passes = function()
+	return {}
+end
+function RewardService.setPassesProvider(provider: (Player) -> ShopLogic.Passes)
+	passesProvider = provider
+end
+
+local function passesOf(player: Player): ShopLogic.Passes
+	local ok, passes = pcall(passesProvider, player)
+	return if ok and type(passes) == "table" then passes else {}
+end
+
 -- 2倍パスが「わからない」まま渡したとき、その差額（RewardLogic.doublePassShortfall）を渡して呼ぶ。
 -- init.server.luau で MonetizationService.recordUnknownPassReward に差し替える（待ってはいけない。保存はこの後 grant が行う）
 local onPassUnknownReward: ((Player, number) -> ())? = nil
@@ -109,7 +123,7 @@ function RewardService.grant(summary: RoundSummary)
 			score = e.score,
 			ringOuts = e.ringOuts,
 			hits = e.hits,
-			title = if titleProfile then ShopLogic.equippedState(titleProfile).title else nil,
+			title = if titleProfile then ShopLogic.equippedState(titleProfile, passesOf(p.player)).title else nil,
 		})
 		if p.stats.longestDistance > 0 and (longest == nil or p.stats.longestDistance > longest.distance) then
 			longest = { name = name, distance = math.floor(p.stats.longestDistance + 0.5) }

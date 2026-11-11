@@ -6,6 +6,7 @@
 --     nil = わからない（未確認・確認失敗）。状態は MonetizationLogic.passState（仮 ID なら "NotOwned"）
 --   - 確認に失敗したら retryDelay 秒あけて attempts 回までやり直す。確認中・確認済みなら何もしない
 --   - 一度 true になったら、あとから来た false で消さない（MonetizationLogic.mergePassCheck）
+--   - 購入の知らせ（wasPurchased）だけでは Owned にしない。confirmPurchase で Roblox に聞き直して true のときだけ
 --   - 所持は保存データに書かない（毎回 Roblox に聞く。§4.3）
 
 local MonetizationLogic = require("./MonetizationLogic")
@@ -18,9 +19,11 @@ export type Deps = {
 	ownsAsync: (player: any, passId: number) -> (boolean, boolean), -- (確認できたか, 持っているか)。yield してよい
 	wait: (seconds: number) -> (),
 	isPresent: (player: any) -> boolean,
-	onChecked: ((player: any, key: string) -> ())?, -- 確認できたとき（状態が変わらなくても呼ぶ）
+	-- 確認できたとき（状態が変わらなくても呼ぶ）。購入の確認（confirmPurchase）を始めて Unknown にしたときも呼ぶ
+	onChecked: ((player: any, key: string) -> ())?,
 	attempts: number?, -- 既定 3
 	retryDelay: number?, -- 既定 5
+	confirmAttempts: number?, -- 購入の確認の回数（既定 5）
 }
 
 export type Checker = typeof(setmetatable(
@@ -28,12 +31,13 @@ export type Checker = typeof(setmetatable(
 		deps: Deps,
 		cache: { [any]: { [string]: boolean } },
 		checking: { [any]: { [string]: boolean } },
+		confirming: { [any]: { [string]: boolean } },
 	},
 	PassChecker
 ))
 
 function PassChecker.new(deps: Deps): Checker
-	return setmetatable({ deps = deps, cache = {}, checking = {} }, PassChecker)
+	return setmetatable({ deps = deps, cache = {}, checking = {}, confirming = {} }, PassChecker)
 end
 
 -- キャッシュの値（true / false / nil）
@@ -66,8 +70,8 @@ function PassChecker.checkOnce(self: Checker, player: any, key: string): boolean
 	if not okCall or not ok then
 		return false -- キャッシュしない（わからないのまま）
 	end
-	if not self.deps.isPresent(player) then
-		return true
+	if not self.deps.isPresent(player) or self:isConfirming(player, key) then
+		return true -- 購入の確認中は confirmPurchase が書く（ここで true / false を書かない）
 	end
 	setCache(self, player, key, MonetizationLogic.mergePassCheck(self:cached(player, key), owns == true))
 	local f = self.deps.onChecked
@@ -105,21 +109,91 @@ function PassChecker.refresh(self: Checker, player: any, key: string): Monetizat
 	return self:state(player, key)
 end
 
--- このセッションで買った（PromptGamePassPurchaseFinished で wasPurchased）。本物の ID のときだけ Owned にする。
--- それまで Owned でなかったら true（＝今買えた）を返す
-function PassChecker.markPurchased(self: Checker, player: any, key: string): boolean
-	if not MonetizationLogic.isRealId(self.deps.passId(key)) then
+-- 購入の知らせ（PromptGamePassPurchaseFinished の wasPurchased = true）を受けたとき。
+-- wasPurchased だけでは Owned にしない（クライアントの都合で届く値なので）。UserOwnsGamePassAsync で確かめ直す（監査 中2）:
+--   - もう Owned / 仮 ID: 何もしない（false）
+--   - 確かめている間は Unknown（前が NotOwned でも。onChecked で知らせる）。ほかの確認（refresh）の false は書かない
+--   - true が返ったら beforeOwned（あれば）を呼んでから Owned にして onChecked、true（＝今買えた）を返す
+--   - 失敗・false なら retryDelay 秒あけて confirmAttempts 回（既定 5）まで。反映が遅れて false が来ることがあるため
+--   - 最後まで true にならなければ: 一度でも false が返っていれば NotOwned、全部失敗なら Unknown のまま（あとで refresh）
+-- yield するので task.spawn で呼ぶ。同じ人・同じキーで確認中なら何もしない（false）
+function PassChecker.confirmPurchase(self: Checker, player: any, key: string, beforeOwned: (() -> ())?): boolean
+	local id = self.deps.passId(key)
+	if not MonetizationLogic.isRealId(id) or self:cached(player, key) == true or not self.deps.isPresent(player) then
 		return false
 	end
-	local before = self:cached(player, key)
-	setCache(self, player, key, true)
-	return before ~= true
+	local confirming = self.confirming[player]
+	if confirming == nil then
+		confirming = {}
+		self.confirming[player] = confirming
+	end
+	if confirming[key] then
+		return false
+	end
+	confirming[key] = true
+	local t = self.cache[player]
+	if t then
+		t[key] = nil -- 確かめている間は Unknown
+	end
+	local function notify()
+		local f = self.deps.onChecked
+		if f then
+			f(player, key)
+		end
+	end
+	notify()
+	local attempts = self.deps.confirmAttempts or 5
+	local sawFalse = false
+	local owned = false
+	for attempt = 1, attempts do
+		if not self.deps.isPresent(player) then
+			break
+		end
+		local okCall, ok, owns = pcall(self.deps.ownsAsync, player, id)
+		if okCall and ok then
+			if owns == true then
+				owned = true
+				break
+			end
+			sawFalse = true
+		end
+		if attempt < attempts then
+			self.deps.wait(self.deps.retryDelay or 5)
+		end
+	end
+	local after = self.confirming[player]
+	if after then
+		after[key] = nil
+	end
+	if not self.deps.isPresent(player) or self.confirming[player] == nil then
+		return false -- 退出した（forget 済み）
+	end
+	if owned then
+		if beforeOwned then
+			pcall(beforeOwned)
+		end
+		setCache(self, player, key, true)
+		notify()
+		return true
+	end
+	if sawFalse and self:cached(player, key) == nil then
+		setCache(self, player, key, false)
+	end
+	notify()
+	return false
+end
+
+-- 購入の確認中か（テスト・表示用）
+function PassChecker.isConfirming(self: Checker, player: any, key: string): boolean
+	local t = self.confirming[player]
+	return t ~= nil and t[key] == true
 end
 
 -- 退出したとき
 function PassChecker.forget(self: Checker, player: any)
 	self.cache[player] = nil
 	self.checking[player] = nil
+	self.confirming[player] = nil
 end
 
 return PassChecker

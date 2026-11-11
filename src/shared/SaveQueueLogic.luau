@@ -86,6 +86,15 @@ function SaveQueueLogic.pop(s: Scheduler): Job?
 	return table.remove(s.jobs, 1)
 end
 
+-- まだ始まっていない順番待ちを全部取り出す（サーバー終了時。DataService.onClose が全員を同時に保存する）。
+-- 取り出した後の pop は nil。印も全部消す（終了時の保存が最新のデータを書く）
+function SaveQueueLogic.takeAll(s: Scheduler): { Job }
+	local jobs = s.jobs
+	s.jobs = {}
+	table.clear(s.dirty)
+	return jobs
+end
+
 -- 相手の印と待ちを全部消す（退出後）
 function SaveQueueLogic.forget(s: Scheduler, key: any)
 	SaveQueueLogic.clearDirty(s, key)

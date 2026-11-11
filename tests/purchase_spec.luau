@@ -9,6 +9,7 @@ local H = require("./harness")
 local MonetizationLogic = require("../src/shared/MonetizationLogic")
 local PassChecker = require("../src/shared/PassChecker")
 local ProfileLogic = require("../src/shared/ProfileLogic")
+local PurchaseLog = require("../src/shared/PurchaseLog")
 local ReceiptFlow = require("../src/shared/ReceiptFlow")
 local RewardLogic = require("../src/shared/RewardLogic")
 local ShopCatalog = require("../src/shared/ShopCatalog")
@@ -238,15 +239,17 @@ return function()
 		local _, u = MonetizationLogic.applyPackPurchase(q, "C", 500)
 		q.zenii = 200 -- 何かで減った（本来は isGranting で ShopPurchase を止める）
 		check("undo never below 0 (reports unclean)", MonetizationLogic.undoPackPurchase(q, u) == false and q.zenii == 0)
-		-- 上限 50 件: 一番古いものが捨てられ、取り消すと先頭に戻る
+		-- 上限 PurchaseIdsMax（150）件: 一番古いものが捨てられ、取り消すと先頭に戻る
+		local MAX = ProfileLogic.PurchaseIdsMax
+		eq("PurchaseIdsMax is 150", MAX, 150)
 		local r = ProfileLogic.new()
-		for i = 1, ProfileLogic.PurchaseIdsMax do
+		for i = 1, MAX do
 			table.insert(r.purchaseIds, `id{i}`)
 		end
 		local _, ur = MonetizationLogic.applyPackPurchase(r, "newest", 1500)
-		check("full: oldest dropped, still 50", #r.purchaseIds == ProfileLogic.PurchaseIdsMax and r.purchaseIds[1] == "id2" and r.purchaseIds[50] == "newest")
+		check("full: oldest dropped, still max", #r.purchaseIds == MAX and r.purchaseIds[1] == "id2" and r.purchaseIds[MAX] == "newest")
 		MonetizationLogic.undoPackPurchase(r, ur)
-		check("undo puts dropped id back first", #r.purchaseIds == 50 and r.purchaseIds[1] == "id1" and not MonetizationLogic.hasPurchase(r, "newest"))
+		check("undo puts dropped id back first", #r.purchaseIds == MAX and r.purchaseIds[1] == "id1" and not MonetizationLogic.hasPurchase(r, "newest"))
 	end
 
 	H.section("purchase: パックに倍率・プライベート係数をかけない（§3.2）")
@@ -310,17 +313,17 @@ return function()
 		local e = ReceiptFlow.process(receipt(PACK_S, "E1"), depsFor(w2))
 		check("save error -> NotYet and rolled back", e == "NotYet" and w2.profile.zenii == 0 and #w2.profile.purchaseIds == 0 and w2.locked[USER] == nil)
 
-		-- 50 件のときに保存失敗 → 捨てた番号が先頭に戻る
+		-- 上限件数のときに保存失敗 → 捨てた番号が先頭に戻る
 		local w3 = newWorld()
 		for i = 1, ProfileLogic.PurchaseIdsMax do
 			table.insert(w3.profile.purchaseIds, `old{i}`)
 		end
 		w3.saveResults = { false }
 		ReceiptFlow.process(receipt(PACK_S, "N1"), depsFor(w3))
-		check("full list + save fail -> dropped id restored", #w3.profile.purchaseIds == 50 and w3.profile.purchaseIds[1] == "old1" and w3.profile.zenii == 0)
+		check("full list + save fail -> dropped id restored", #w3.profile.purchaseIds == ProfileLogic.PurchaseIdsMax and w3.profile.purchaseIds[1] == "old1" and w3.profile.zenii == 0)
 		w3.saveResults = {}
 		ReceiptFlow.process(receipt(PACK_S, "N1"), depsFor(w3))
-		check("full list + success -> oldest dropped", #w3.profile.purchaseIds == 50 and w3.profile.purchaseIds[1] == "old2" and w3.profile.zenii == 500)
+		check("full list + success -> oldest dropped", #w3.profile.purchaseIds == ProfileLogic.PurchaseIdsMax and w3.profile.purchaseIds[1] == "old2" and w3.profile.zenii == 500)
 	end
 	do
 		-- 保存の失敗をはさんでも、間に足された差額・報酬は残る（足した量だけ引く）
@@ -449,6 +452,120 @@ return function()
 		check("boost for pass owner still granted", (ReceiptFlow.process(receipt(BOOST, "B3"), deps)) == "Granted")
 	end
 
+	H.section("purchase: 購入の記録 PurchaseLog（§12.1。返金で引く処理は作らない）")
+	do
+		-- パック: 付与の前後の残高と量が GrantInfo に入る（保存を待つ間のラウンド報酬は入らない）
+		local w = newWorld()
+		w.profile.zenii = 120
+		w.onSave = function(world)
+			world.profile.zenii += 30 -- 保存を待つ間のラウンド報酬
+		end
+		local d = ReceiptFlow.process(receipt(PACK_M, "LOG-1"), depsFor(w))
+		check("pack granted", d == "Granted" and #w.granted == 1)
+		local info = w.granted[1]
+		check("pack info: amount/before/after", info.amount == 1500 and info.zeniiBefore == 120 and info.zeniiAfter == 1620)
+		check("pack info: boost unchanged", info.boostExpiresBefore == 0 and info.boostExpiresAfter == 0)
+		eq("pack info: balance for UI includes reward during save", info.balance, 1650)
+		local e = PurchaseLog.entry(USER, info, NOW + 5)
+		check(
+			"pack entry fields",
+			e.userId == USER
+				and e.purchaseId == "LOG-1"
+				and e.product == "pack_m"
+				and e.kind == "pack"
+				and e.amount == 1500
+				and e.time == NOW + 5
+				and e.zeniiBefore == 120
+				and e.zeniiAfter == 1620
+		)
+		eq("key is PurchaseId", PurchaseLog.key(e), "LOG-1")
+		-- DataStore に入れられる形（数値と文字列だけ）
+		local plain = true
+		for k, v in e :: any do
+			if type(k) ~= "string" or (type(v) ~= "number" and type(v) ~= "string") then
+				plain = false
+			end
+		end
+		check("entry is plain (string keys, number/string values)", plain)
+
+		-- ブースト: 量は秒数、期限の前後、ZENII は変わらない
+		local wb = newWorld()
+		wb.profile.zenii = 77
+		ReceiptFlow.process(receipt(BOOST, "LOG-2"), depsFor(wb))
+		local ib = wb.granted[1]
+		check(
+			"boost info",
+			ib ~= nil
+				and ib.amount == GameConfig.Monetization.BoostDurationSeconds
+				and ib.zeniiBefore == 77
+				and ib.zeniiAfter == 77
+				and ib.boostExpiresBefore == 0
+				and ib.boostExpiresAfter == NOW + GameConfig.Monetization.BoostDurationSeconds
+		)
+		eq("boost entry product", PurchaseLog.entry(USER, ib, NOW).product, "boost_30m")
+
+		-- 保存に失敗したら記録しない（onGranted が呼ばれない）・付与済みの送り直しも記録しない
+		local wf = newWorld()
+		wf.saveResults = { false }
+		ReceiptFlow.process(receipt(PACK_S, "LOG-3"), depsFor(wf))
+		check("save failed -> no grant info (no log)", #wf.granted == 0)
+		ReceiptFlow.process(receipt(PACK_M, "LOG-1"), depsFor(w))
+		check("already granted resend -> no second log", #w.granted == 1)
+
+		-- 書き込み: 成功
+		local writes: { { key: string, entry: any } } = {}
+		local logs: { string } = {}
+		local waits = 0
+		local function wdeps(results: { any }): PurchaseLog.WriteDeps
+			return {
+				write = function(key: string, entry: PurchaseLog.Entry)
+					local r = table.remove(results, 1)
+					if r == "error" then
+						error("DataStore 503")
+					end
+					table.insert(writes, { key = key, entry = entry })
+				end,
+				wait = function(_s: number)
+					waits += 1
+				end,
+				log = function(m: string)
+					table.insert(logs, m)
+				end,
+			}
+		end
+		check("write ok", PurchaseLog.write(e, wdeps({})) == true and #writes == 1 and writes[1].key == "LOG-1" and #logs == 0)
+		-- 失敗してもエラーを外に出さない。警告を出して 3 回までやり直す
+		table.clear(writes)
+		check("write error then ok", PurchaseLog.write(e, wdeps({ "error", "error" })) == true and #writes == 1 and waits == 2 and #logs == 2)
+		table.clear(logs)
+		waits = 0
+		local okCall, res = pcall(PurchaseLog.write, e, wdeps({ "error", "error", "error", "error" }))
+		check("all fail -> false, no throw", okCall and res == false)
+		check("3 attempts, 2 waits, warned", waits == 2 and #logs == 4) -- 3回の失敗＋あきらめ
+		-- log 自体がエラーでも止まらない
+		local d2 = wdeps({ "error" })
+		d2.log = function()
+			error("log broke")
+		end
+		check("broken log still ok", PurchaseLog.write(e, d2) == true)
+
+		-- 記録が書けなくても購入は Granted（MonetizationService は onGranted の中で裏に回す。ここでは onGranted が壊れても Granted）
+		local wl = newWorld()
+		local dl = depsFor(wl)
+		dl.onGranted = function()
+			error("PurchaseLog store exploded")
+		end
+		eq("log failure never blocks purchase", (ReceiptFlow.process(receipt(PACK_S, "LOG-4"), dl)), "Granted")
+		eq("zenii still granted", wl.profile.zenii, 500)
+
+		-- 名前: Studio は _studio
+		eq("store name", PurchaseLog.storeName(false), "PurchaseLog")
+		eq("studio store name", PurchaseLog.storeName(true), "PurchaseLog_studio")
+		-- 返金で ZENII を引く処理は無い（記録だけ）
+		check("no refund deduction API", (PurchaseLog :: any).refund == nil and (MonetizationLogic :: any).applyRefund == nil)
+		eq("profile version still 4", ProfileLogic.Version, 4)
+	end
+
 	H.section("neon: ShopCatalog（§4.1・§4.7）")
 	do
 		local targets: { [string]: number } = {}
@@ -500,16 +617,20 @@ return function()
 
 	H.section("neon: 0円扱いの修正（§4.4）— passes なし・false では所持にならない")
 	do
+		-- passes は省略できない引数。省略した呼び出し（直し忘れ）も「持っていない」になることを試すため any で呼ぶ
+		local isOwnedLoose: any = ShopLogic.isOwned
+		local ownedIdsLoose: any = ShopLogic.ownedIds
+		local equippedStateLoose: any = ShopLogic.equippedState
 		local p = ProfileLogic.new()
 		local allNot = true
 		for _, id in NEON_IDS do
 			local e = ShopCatalog.get(id) :: any
-			if ShopLogic.isOwned(p, e) or ShopLogic.isOwned(p, e, {}) or ShopLogic.isOwned(p, e, { neon_set = false }) then
+			if isOwnedLoose(p, e) or ShopLogic.isOwned(p, e, {}) or ShopLogic.isOwned(p, e, { neon_set = false }) then
 				allNot = false
 			end
 		end
 		check("isOwned false without pass", allNot)
-		local ids = ShopLogic.ownedIds(p)
+		local ids = ownedIdsLoose(p)
 		local ids2 = ShopLogic.ownedIds(p, { neon_set = false, double_pass = true })
 		local leak = false
 		for _, id in NEON_IDS do
@@ -521,10 +642,10 @@ return function()
 		check("free items still owned", table.find(ids, "land_dust") ~= nil and table.find(ids, "emote_wave") ~= nil)
 		-- 保存データの owned に id が紛れ込んでいても所持にしない（所持は保存しない）
 		p.owned = { "skin_ball_neonnight" }
-		check("neon id in saved owned is ignored", not ShopLogic.isOwned(p, ShopCatalog.get("skin_ball_neonnight") :: any))
+		check("neon id in saved owned is ignored", not isOwnedLoose(p, ShopCatalog.get("skin_ball_neonnight") :: any) and not ShopLogic.isOwned(p, ShopCatalog.get("skin_ball_neonnight") :: any, {}))
 		-- equippedState
 		p.equippedSkins = { Ball = "skin_ball_neonnight", Crate = "skin_crate_neonnight" }
-		local st = ShopLogic.equippedState(p)
+		local st = equippedStateLoose(p)
 		check("equippedState drops neon without pass", st.skins.Ball == nil and st.skins.Crate == nil)
 		check("saved equip value kept", p.equippedSkins.Ball == "skin_ball_neonnight")
 		local st2 = ShopLogic.equippedState(p, { neon_set = true })
@@ -558,6 +679,75 @@ return function()
 		check("nextTarget never neon", ShopLogic.nextTarget(all, 0) == nil)
 		check("nextTarget still finds ZENII items", (ShopLogic.nextTarget({}, 0) :: any).pass == nil)
 		eq("passesFromStates", ShopLogic.passesFromStates({ neon_set = "Owned", double_pass = "Unknown" }).double_pass, false)
+	end
+
+	H.section("所持の判定は「渡し忘れたら持っていない」向き（監査 中1）— カタログ全部")
+	do
+		local isOwnedLoose: any = ShopLogic.isOwned
+		local ownedIdsLoose: any = ShopLogic.ownedIds
+		local equippedStateLoose: any = ShopLogic.equippedState
+		-- 保存データに全商品の id が入っていて、全部を装備しているプロフィール（いちばん漏れやすい形）
+		local p = ProfileLogic.new()
+		local allPasses: { [string]: boolean } = {}
+		local passCount = 0
+		for _, e in ShopCatalog.Entries do
+			table.insert(p.owned, e.id)
+			if e.category == "Skin" and e.targetItemId then
+				p.equippedSkins[e.targetItemId] = e.id
+			end
+			if e.pass ~= nil then
+				allPasses[e.pass] = true
+				passCount += 1
+			end
+		end
+		check("catalog has Game Pass items", passCount > 0)
+		local noPassArgs: { [string]: any } = {
+			["{}"] = {},
+			["全部 false"] = (function()
+				local t = {}
+				for k in allPasses do
+					t[k] = false
+				end
+				return t
+			end)(),
+			["ほかの Game Pass だけ true"] = { double_pass = true, unknown_pass = true },
+		}
+		for _, e in ShopCatalog.Entries do
+			if e.pass ~= nil then
+				check(`{e.id}: passes 省略 -> 持っていない`, isOwnedLoose(p, e) == false)
+				for label, passes in noPassArgs do
+					check(`{e.id}: {label} -> 持っていない`, ShopLogic.isOwned(p, e, passes) == false)
+				end
+				check(`{e.id}: ownedIds 省略 -> 出ない`, table.find(ownedIdsLoose(p), e.id) == nil)
+				check(`{e.id}: passes[{e.pass}] = true -> 持っている`, ShopLogic.isOwned(p, e, { [e.pass] = true }))
+				check(`{e.id}: "Owned" 文字列などは true ではない`, not ShopLogic.isOwned(p, e, { [e.pass] = "Owned" :: any }))
+			else
+				-- Game Pass でない物は passes に関係なく、保存データ（または無料）で決まる
+				check(`{e.id}: Game Pass でない物は passes 省略でも所持`, isOwnedLoose(p, e) == true and ShopLogic.isOwned(p, e, {}) == true)
+			end
+		end
+		-- 装備も同じ: passes を渡さないと Game Pass のスキンは返らない
+		local st = equippedStateLoose(p)
+		for _, id in st.skins do
+			check(`equippedState 省略: {id} は Game Pass の物ではない`, (ShopCatalog.get(id) :: any).pass == nil)
+		end
+		local view = (ShopLogic.profileView :: any)(p, "load")
+		check("profileView 省略: owned に Game Pass の物が無い", (function()
+			for _, id in view.owned do
+				if (ShopCatalog.get(id) :: any).pass ~= nil then
+					return false
+				end
+			end
+			return true
+		end)())
+		check("profileView 省略: passes は空", type(view.passes) ~= "table" or next(view.passes) == nil)
+		-- canEquip: passStates を渡さないと Game Pass の物は装備できない
+		for _, e in ShopCatalog.Entries do
+			if e.pass ~= nil and e.category ~= "Emote" then
+				local ok, code = ShopLogic.canEquip(p, e.id, true)
+				check(`canEquip {e.id} 省略 -> not_owned`, not ok and code == "not_owned")
+			end
+		end
 	end
 
 	H.section("neon: canEquip 3状態（§4.5）")
@@ -710,19 +900,74 @@ return function()
 		eq("fail then true -> Owned", c4:refresh(P, "neon_set"), "Owned")
 		check("stopped after success", l4.calls == 2 and l4.waits == 1)
 
-		-- 購入したら Owned、遅れて来た false で NotOwned にならない
-		local c5 = setup({ false })
-		check("markPurchased -> newly owned", c5:markPurchased(P, "neon_set") == true)
+		-- 購入の知らせ: Roblox に聞き直して true なら Owned。遅れて来た false で NotOwned にならない（監査 中2）
+		local c5, l5 = setup({ true, false })
+		local order = {}
+		check("confirmPurchase true -> newly owned", c5:confirmPurchase(P, "neon_set", function()
+			table.insert(order, c5:state(P, "neon_set")) -- Owned にする前に呼ばれる
+		end) == true)
 		eq("purchased -> Owned", c5:state(P, "neon_set"), "Owned")
+		check("beforeOwned called while not yet Owned", #order == 1 and order[1] == "Unknown")
+		check("asked Roblox once, notified (start + Owned)", l5.calls == 1 and l5.checked == 2)
 		c5:checkOnce(P, "neon_set") -- 遅れて来た false
 		eq("late false keeps Owned", c5:state(P, "neon_set"), "Owned")
-		check("markPurchased again -> not new", c5:markPurchased(P, "neon_set") == false)
+		check("confirm again when Owned -> not new, no call", c5:confirmPurchase(P, "neon_set") == false and l5.calls == 2)
+
+		-- wasPurchased だけでは Owned にしない: Roblox が false なら（やり直しても false）NotOwned
+		local c5b, l5b = setup({ false, false, false, false, false })
+		check("confirm all false -> not owned", c5b:confirmPurchase(P, "neon_set") == false)
+		eq("all false -> NotOwned", c5b:state(P, "neon_set"), "NotOwned")
+		check("5 attempts, 4 waits", l5b.calls == 5 and l5b.waits == 4)
+
+		-- 失敗・false のあとで true（反映の遅れ）: 待ってやり直して Owned。その間は Unknown
+		local seen: { string } = {}
+		local c5c: any
+		local c5cl: any
+		c5c, c5cl = setup({ "error", false, true })
+		c5c.deps.wait = function(_s: number)
+			c5cl.waits += 1
+			table.insert(seen, c5c:state(P, "neon_set"))
+		end
+		check("error, false, true -> newly owned", c5c:confirmPurchase(P, "neon_set") == true)
+		check("Unknown while retrying", #seen == 2 and seen[1] == "Unknown" and seen[2] == "Unknown")
+		check("3 calls, 2 waits", c5cl.calls == 3 and c5cl.waits == 2)
+
+		-- 全部失敗（通信エラー）: Unknown のまま（あとで refresh）
+		local c5d = setup({ "fail", "error", "fail", "fail", "fail" })
+		check("all failures -> not owned", c5d:confirmPurchase(P, "neon_set") == false)
+		eq("all failures -> Unknown", c5d:state(P, "neon_set"), "Unknown")
+
+		-- 前が NotOwned でも、確かめている間は Unknown（Owned と確定するまで使えない）
+		local c5e: any
+		c5e = setup({ false, "fail", false, true }) -- refresh / 確認1回目 / 割り込みの checkOnce / 確認2回目
+		c5e:refresh(P, "neon_set")
+		eq("before purchase -> NotOwned", c5e:state(P, "neon_set"), "NotOwned")
+		local mid: string? = nil
+		c5e.deps.wait = function()
+			mid = c5e:state(P, "neon_set")
+			-- 確かめている間に別の確認（refresh）が false を返しても書かない
+			c5e:checkOnce(P, "neon_set")
+		end
+		check("NotOwned -> confirm -> Owned", c5e:confirmPurchase(P, "neon_set") == true and c5e:state(P, "neon_set") == "Owned")
+		eq("NotOwned -> Unknown while confirming", mid, "Unknown")
+
+		-- 確かめている間に退出: キャッシュしない
+		local c5f: any
+		local setPresentF: any
+		c5f, _, setPresentF = setup({ "fail", true })
+		c5f.deps.wait = function()
+			setPresentF(false)
+			c5f:forget(P)
+		end
+		check("left while confirming -> not owned", c5f:confirmPurchase(P, "neon_set") == false)
+		check("left: nothing cached", c5f:cached(P, "neon_set") == nil)
 
 		-- 仮 ID（0）: 聞かずに NotOwned。購入の知らせでも Owned にしない
 		local c6, l6 = setup({ true }, { neon_set = 0 })
 		eq("placeholder -> NotOwned", c6:refresh(P, "neon_set"), "NotOwned")
 		check("placeholder: never asks Roblox", l6.calls == 0)
-		check("placeholder: purchase ignored", c6:markPurchased(P, "neon_set") == false and c6:state(P, "neon_set") == "NotOwned")
+		check("placeholder: purchase ignored", c6:confirmPurchase(P, "neon_set") == false and c6:state(P, "neon_set") == "NotOwned" and l6.calls == 0)
+		check("no markPurchased (wasPurchased alone never Owned)", (PassChecker :: any).markPurchased == nil)
 
 		-- 退出したら忘れる。退出中の答えはキャッシュしない
 		local c7, _, setPresent = setup({ true })
@@ -783,6 +1028,8 @@ return function()
 		eq("pack toast", UiFormat.robuxGrantedText({ kind = "pack", key = "pack_m", zenii = 1500 }, NOW), "ZENIIパック（中） を受け取りました！ +1,500 ZENII")
 		eq("boost toast", UiFormat.robuxGrantedText({ kind = "boost", key = "boost_30m", boostExpiresAt = NOW + 1800 }, NOW), "30分ZENIIブーストを受け取りました！（残り 30:00）")
 		eq("neon toast", UiFormat.robuxGrantedText({ kind = "pass", key = "neon_set" }, NOW), "ネオンスキンセットを購入しました！スキンタブで装備できます")
+		eq("passUnknown without boost", UiFormat.passUnknownText(1), "（2倍パスを確認できなかったため今回は倍率なし）")
+		check("passUnknown with boost: shown, not 倍率なし", not string.find(UiFormat.passUnknownText(1.5), "倍率なし", 1, true) and string.find(UiFormat.passUnknownText(1.5), "2倍パス", 1, true) ~= nil)
 		check("unknown kind -> nil", UiFormat.robuxGrantedText({ kind = "??", key = "x" }, NOW) == nil)
 		check("no power wording", not string.find(UiFormat.EquipChecking .. UiFormat.RobuxSlowPass, "強", 1, true))
 	end

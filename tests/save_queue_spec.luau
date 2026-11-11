@@ -200,4 +200,27 @@ return function()
 		SaveQueueLogic.pushRelease(s, "Z")
 		check("release 待ちの相手に flush は足さない", not SaveQueueLogic.pushFlush(s, "Z") and #s.jobs == 1)
 	end
+
+	H.section("SaveQueueLogic サーバー終了時: まだ始まっていない保存を全部取り出す（監査 中3）")
+	do
+		local s = SaveQueueLogic.new(8)
+		for _, k in { "A", "B", "C" } do
+			SaveQueueLogic.markDirty(s, k)
+		end
+		SaveQueueLogic.tick(s, 0) -- A B C が flush 待ち
+		SaveQueueLogic.markDirty(s, "D") -- 印だけ
+		SaveQueueLogic.pushRelease(s, "E") -- 退出の release 待ち
+		SaveQueueLogic.pushRelease(s, "F")
+		local started = SaveQueueLogic.pop(s) :: SaveQueueLogic.Job -- E はワーカーがもう始めた
+		eq("E は始まっている", started.key, "E")
+		local taken = SaveQueueLogic.takeAll(s)
+		local keys = {}
+		for _, job in taken do
+			table.insert(keys, `{job.key}:{job.kind}`)
+		end
+		eq("取り出した（release も flush も、始まっていない物だけ）", table.concat(keys, " "), "F:release A:flush B:flush C:flush")
+		check("取り出した後は空（ワーカーには渡らない）", SaveQueueLogic.pop(s) == nil and #s.jobs == 0)
+		check("印も消える（終了時の保存が書く）", not SaveQueueLogic.isDirty(s, "D") and #s.dirty == 0)
+		eq("空から取り出しても空", #SaveQueueLogic.takeAll(s), 0)
+	end
 end

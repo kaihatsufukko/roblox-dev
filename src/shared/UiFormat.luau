@@ -98,6 +98,15 @@ function UiFormat.multiplierLabel(multiplier: number): string?
 	return nil
 end
 
+-- 2倍パスを確認できなかったラウンドのお知らせ（結果画面）。ブースト中（倍率 > 1）でも出す（監査・低）。
+-- ブーストの倍率はかかっているので「倍率なし」とは書かない
+function UiFormat.passUnknownText(multiplier: number): string
+	if multiplier > 1 then
+		return "（2倍パスを確認できなかったため、今回はブーストの倍率で計算しました）"
+	end
+	return "（2倍パスを確認できなかったため今回は倍率なし）"
+end
+
 -- 倍率で端数が出たか（base × 係数 × 倍率 が整数でない）
 function UiFormat.hasFraction(base: number, factor: number, multiplier: number): boolean
 	local v = base * factor * multiplier
