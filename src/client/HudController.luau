@@ -55,6 +55,24 @@ local itemLabel: TextLabel
 local itemUsesLabel: TextLabel
 local cooldownFill: Frame
 local reticle: Frame
+local chargeGradient: UIGradient? = nil -- bar_charge の画像があるときだけ
+
+-- 画像を左から alpha だけ見せる（右側は透明）
+local function revealLeft(gradient: UIGradient, alpha: number)
+	local a = math.clamp(alpha, 0, 1)
+	if a <= 0.001 then
+		gradient.Transparency = NumberSequence.new(1)
+	elseif a >= 0.999 then
+		gradient.Transparency = NumberSequence.new(0)
+	else
+		gradient.Transparency = NumberSequence.new({
+			NumberSequenceKeypoint.new(0, 0),
+			NumberSequenceKeypoint.new(a, 0),
+			NumberSequenceKeypoint.new(math.min(1, a + 0.001), 1),
+			NumberSequenceKeypoint.new(1, 1),
+		})
+	end
+end
 
 local comboCount = 0
 local comboMultiplier = 1
@@ -86,12 +104,21 @@ local function showBig(text: string, color: Color3?, duration: number?)
 	end)
 end
 
--- 通知フィード（最大3行、2秒で消える）
-function HudController.pushFeed(text: string, color: Color3?)
+-- 通知フィード（最大3行、2秒で消える）。icon = 先頭に出す画像（画像があるときだけ。無ければ文字だけ）
+function HudController.pushFeed(text: string, color: Color3?, icon: string?)
 	local line = UiUtil.label("Line", feedFrame, text, 22, UDim2.new(1, 0, 0, 28))
 	line.TextXAlignment = Enum.TextXAlignment.Left
 	line.TextColor3 = color or C.Text
 	line.LayoutOrder = -math.floor(os.clock() * 1000)
+	if icon then
+		local img = UiUtil.leadingIcon(line, icon, 26)
+		if img then
+			-- 消えるときに文字と一緒に薄くする
+			line:GetPropertyChangedSignal("TextTransparency"):Connect(function()
+				img.ImageTransparency = line.TextTransparency
+			end)
+		end
+	end
 	local lines = {}
 	for _, c in feedFrame:GetChildren() do
 		if c:IsA("TextLabel") then
@@ -127,6 +154,7 @@ local function onScoreEvent(payload: any)
 	local sign = if points >= 0 then "+" else ""
 	local text: string? = nil
 	local color = C.Text
+	local icon: string? = nil
 	if kind == "Hit" then
 		text = `{sign}{points} 命中! {payload.victim or ""}`
 		if payload.damped then
@@ -141,18 +169,21 @@ local function onScoreEvent(payload: any)
 	elseif kind == "RingOut" then
 		text = `{sign}{points} 場外!`
 		color = C.Good
+		icon = "icon_ringout"
 	elseif kind == "Pad" then
 		text = `{sign}{points} ボヨン!`
 		color = Color3.fromRGB(255, 120, 200)
+		icon = "icon_gimmick_pad"
 	elseif kind == "Target" then
 		text = `{sign}{points} まと!`
 		color = C.Good
+		icon = "icon_gimmick_target"
 	elseif kind == "SelfFall" then
 		text = `{points} 自分で落ちた…`
 		color = C.Danger
 	end
 	if text then
-		HudController.pushFeed(text, color)
+		HudController.pushFeed(text, color, icon)
 	end
 	local combo = tonumber(payload.combo) or 0
 	if combo >= 1 then
@@ -315,6 +346,9 @@ local function updatePhase()
 	chargeBg.Visible = inPlay and ThrowController.isCharging()
 	chargeFill.Size = UDim2.fromScale(alpha, 1)
 	chargeFill.BackgroundColor3 = if alpha >= 1 then C.Accent else C.Good
+	if chargeGradient then
+		revealLeft(chargeGradient, alpha)
+	end
 	-- PC はカーソルで狙うので照準はスマホ・ゲームパッドだけ
 	reticle.Visible = inPlay and (UiUtil.isTouch() or UserInputService.GamepadEnabled)
 	itemPanel.Visible = p ~= "Results"
@@ -394,6 +428,23 @@ local function build()
 	local bg, fill = UiUtil.bar("Charge", gui, UDim2.fromOffset(200, 16), UDim2.new(0.5, 0, 0.5, 60), C.Good, Vector2.new(0.5, 0.5))
 	chargeBg, chargeFill = bg, fill
 	chargeBg.Visible = false
+	if UiUtil.hasImage("bar_charge") then
+		-- ゲージの画像（256×32）を左から alpha だけ見せる。画像が無い間は緑の Fill のまま
+		chargeBg.Size = UDim2.fromOffset(200, 25)
+		chargeFill.Visible = false
+		local img = UiUtil.icon("bar_charge", chargeBg, UDim2.fromScale(1, 1)) :: ImageLabel
+		img.ScaleType = Enum.ScaleType.Stretch
+		local gradient = Instance.new("UIGradient")
+		gradient.Parent = img
+		chargeGradient = gradient
+	end
+
+	-- コンボの背景の画像（画像があるときだけ。文字の後ろ）
+	if UiUtil.hasImage("icon_combo_burst") then
+		local burst = UiUtil.icon("icon_combo_burst", comboFrame, UDim2.fromOffset(112, 112), UDim2.fromScale(0.5, 0.5))
+		burst.AnchorPoint = Vector2.new(0.5, 0.5)
+		burst.ZIndex = 0
+	end
 
 	-- 中央: フェーズの大きい表示
 	bigLabel = UiUtil.label("Big", gui, "", 72, UDim2.fromOffset(500, 100), UDim2.new(0.5, 0, 0.35, 0))
@@ -443,6 +494,12 @@ local function build()
 	reticle.Position = UDim2.fromScale(0.5, ThrowController.AimScreenY)
 	reticle.BackgroundTransparency = 1
 	reticle.Parent = reticleGui
+	if UiUtil.hasImage("icon_reticle") then
+		-- 照準の画像（64×64）。中心は同じ位置（AnchorPoint 0.5）なので Raycast とずれない
+		reticle.Size = UDim2.fromOffset(32, 32)
+		UiUtil.icon("icon_reticle", reticle, UDim2.fromScale(1, 1))
+		return
+	end
 	for _, size in { UDim2.fromOffset(16, 2), UDim2.fromOffset(2, 16) } do
 		local line = Instance.new("Frame")
 		line.Size = size

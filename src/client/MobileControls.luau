@@ -13,6 +13,7 @@ local RunService = game:GetService("RunService")
 local Workspace = game:GetService("Workspace")
 
 local Shared = ReplicatedStorage:WaitForChild("Shared")
+local UiAssets = require(Shared:WaitForChild("UiAssets"))
 
 local HudController = require(script.Parent.HudController)
 local ThrowController = require(script.Parent.ThrowController)
@@ -80,19 +81,72 @@ local function overlay(parent: GuiObject, name: string, color: Color3, transpare
 	return gradient
 end
 
--- ContextActionService のボタンに見た目を付ける（作り直されたら付け直す）
+-- チャージリング（ring_charge_half を2枚使う。画像は 256×256 の正方形の右半分に半円が描かれている前提）。
+-- 右の半分・左の半分をそれぞれ ClipsDescendants の枠で切り、中の正方形の画像を回して 0〜360° の弧を見せる。
+-- 角度は時計回り、0° = 真上。右の枠は 0〜180°、左の枠は 180〜360° を受け持つ
+type Ring = { right: ImageLabel, left: ImageLabel, holder: Frame }
+local ring: Ring? = nil
+
+local function makeRing(parent: GuiObject): Ring
+	local holder = Instance.new("Frame")
+	holder.Name = "ChargeRing"
+	holder.BackgroundTransparency = 1
+	holder.AnchorPoint = Vector2.new(0.5, 0.5)
+	holder.Position = UDim2.fromScale(0.5, 0.5)
+	holder.Size = UDim2.new(1, 16, 1, 16) -- ボタンの外側に 8px はみ出す
+	holder.ZIndex = 4
+	holder.Active = false
+	holder.Parent = parent
+	local function half(name: string, x: number): ImageLabel
+		local clip = Instance.new("Frame")
+		clip.Name = name
+		clip.BackgroundTransparency = 1
+		clip.ClipsDescendants = true
+		clip.Position = UDim2.fromScale(x, 0)
+		clip.Size = UDim2.fromScale(0.5, 1)
+		clip.ZIndex = 4
+		clip.Parent = holder
+		local img = UiUtil.icon("ring_charge_half", clip, UDim2.fromScale(2, 1), UDim2.fromScale(-x * 2, 0)) :: ImageLabel
+		img.ScaleType = Enum.ScaleType.Stretch
+		img.ZIndex = 4
+		return img
+	end
+	return { right = half("Right", 0.5), left = half("Left", 0), holder = holder }
+end
+
+-- alpha（0..1）だけ弧を見せる
+local function setRing(r: Ring, alpha: number)
+	local deg = math.clamp(alpha, 0, 1) * 360
+	r.holder.Visible = deg > 0.5
+	-- 画像を θ-180° 回すと、右の枠には 0〜θ（θ ≤ 180）、左の枠には 180〜θ（θ ≥ 180）だけが見える
+	r.right.Rotation = math.min(deg, 180) - 180
+	r.left.Visible = deg > 180
+	r.left.Rotation = deg - 180
+end
+
+-- ContextActionService のボタンに見た目を付ける（作り直されたら付け直す）。
+-- 画像（btn_throw / ring_charge_half）が仮の間は、今までの赤い丸＋下から満ちるチャージのまま
 local function decorate(b: ImageButton)
 	button = b
 	ContextActionService:SetTitle(ThrowController.ActionName, "投げる")
-	b.Image = ""
-	b.PressedImage = ""
-	b.BackgroundColor3 = Color3.fromRGB(230, 90, 60)
-	b.BackgroundTransparency = 0.15
+	local hasButtonImage = UiUtil.hasImage("btn_throw")
+	if hasButtonImage then
+		b.Image = UiAssets.get("btn_throw")
+		b.PressedImage = UiAssets.get("btn_throw")
+		b.ScaleType = Enum.ScaleType.Fit
+		b.BackgroundTransparency = 1
+	else
+		b.Image = ""
+		b.PressedImage = ""
+		b.BackgroundColor3 = Color3.fromRGB(230, 90, 60)
+		b.BackgroundTransparency = 0.15
+	end
 	UiUtil.corner(b, 999)
 	local stroke = Instance.new("UIStroke")
 	stroke.Thickness = 3
 	stroke.Color = C.Text
 	stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+	stroke.Enabled = not hasButtonImage
 	stroke.Parent = b
 	local title = b:FindFirstChild("ActionTitle")
 	if title and title:IsA("TextLabel") then
@@ -104,6 +158,13 @@ local function decorate(b: ImageButton)
 	end
 	chargeGradient = overlay(b, "Charge", C.Accent, 0.35, 2)
 	cooldownGradient = overlay(b, "Cooldown", Color3.new(0, 0, 0), 0.45, 3)
+	ring = nil
+	if UiUtil.hasImage("ring_charge_half") then
+		ring = makeRing(b)
+		local cg = chargeGradient :: UIGradient
+		local f = cg.Parent :: Frame
+		f.Visible = false -- チャージはリングで見せる
+	end
 end
 
 local function layout()
@@ -154,6 +215,9 @@ local function update()
 	local phase = Shared:GetAttribute("RoundPhase")
 	b.Visible = phase ~= "Results" and phase ~= "Countdown"
 	setFill(cg, ThrowController.getChargeAlpha(), false)
+	if ring then
+		setRing(ring, ThrowController.getChargeAlpha())
+	end
 	local endsAt = (player:GetAttribute("CooldownEndsAt") :: number?) or 0
 	local duration = (player:GetAttribute("CooldownDuration") :: number?) or 0
 	local remaining = endsAt - Workspace:GetServerTimeNow()

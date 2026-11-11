@@ -280,6 +280,19 @@ GameConfig.Shop = {
 	RewardAverageMinRounds = 5, -- この回数以上遊んだら直近の平均を使う
 	RoundsToAffordCap = 100, -- これを超えたら「あと約100ラウンド以上」
 	ReplyTimeout = 10, -- （仮）購入・装備の返事・Robux の反映をこの秒数待つ
+	-- 効果がもうある（買うと実際に何か起きる）カテゴリ（release-checklist.md I5）。false の物はショップに出さず、
+	-- サーバーも ZENII の購入を断る（"not_for_sale"）。持っている人の保存データ（owned・装備）は消さない。
+	-- 効果ができたら true にすれば元どおり売れる。
+	--   Skin    : スキンを物に付ける処理（CosmeticService。I1）ができたら true。ネオンスキンセット（Robux）もこれに従う
+	--   Landing : 着地エフェクトを出す処理（I3）ができたら true
+	--   Emote   : エモート（ボタン・ホイール・PlayEmote。I4）ができたら true
+	--   Title   : 称号は結果画面・ランキングに出るので true
+	EffectReady = {
+		Skin = false,
+		Landing = false,
+		Emote = false,
+		Title = true,
+	} :: { [string]: boolean },
 }
 
 -- §4.1 方向の上下角（direction の y 成分の範囲 = sin(-30°)..sin(60°)）

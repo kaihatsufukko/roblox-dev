@@ -129,11 +129,45 @@ function ShopCatalog.isFree(entry: ShopEntry): boolean
 	return entry.pass == nil and entry.priceCoins <= 0
 end
 
--- そのタブ（スキンは物ごと）の商品を並び順で返す（ZENII の安い順。Game Pass の物は同じ物の中で最後。economy-and-shop.md §4.1）
+-- ショップに出すか（GameConfig.Shop.EffectReady。効果がまだ無いカテゴリは出さない・ZENII で買えない。release-checklist.md I5）。
+-- 毎回 GameConfig を読む（true にすればすぐ戻る）。カタログ（Entries・get）からは消さないので、持っている人のデータはそのまま
+function ShopCatalog.isCategoryListed(category: any): boolean
+	return GameConfig.Shop.EffectReady[category] == true
+end
+
+function ShopCatalog.isListed(entry: ShopEntry): boolean
+	return ShopCatalog.isCategoryListed(entry.category)
+end
+
+-- Robux 商品をショップに出すか。限定スキン（ネオンスキンセット）はスキンの効果ができるまで出さない
+function ShopCatalog.isRobuxListed(product: RobuxProduct): boolean
+	if product.group == "Limited" then
+		return ShopCatalog.isCategoryListed("Skin")
+	end
+	return true
+end
+
+-- ショップに出すタブ（Robux商品タブはいつも出す）
+function ShopCatalog.listedTabs(): { { key: string, label: string } }
+	local out = {}
+	for _, t in ShopCatalog.Tabs do
+		if t.key == "Robux" or ShopCatalog.isCategoryListed(t.key) then
+			table.insert(out, t)
+		end
+	end
+	return out
+end
+
+-- そのタブ（スキンは物ごと）の商品を並び順で返す（ZENII の安い順。Game Pass の物は同じ物の中で最後。economy-and-shop.md §4.1）。
+-- ショップに出さない物（isListed が false）は入れない
 function ShopCatalog.list(category: Category, targetItemId: string?): { ShopEntry }
 	local out = {}
 	for _, entry in ShopCatalog.Entries do
-		if entry.category == category and (targetItemId == nil or entry.targetItemId == targetItemId) then
+		if
+			entry.category == category
+			and (targetItemId == nil or entry.targetItemId == targetItemId)
+			and ShopCatalog.isListed(entry)
+		then
 			table.insert(out, entry)
 		end
 	end

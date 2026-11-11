@@ -238,7 +238,7 @@ end
 
 -- 物の絵。画像がまだ無いときは物の色の丸／四角＋名前（§9.2）
 local function itemPicture(itemId: string, parent: Instance, px: number): GuiObject
-	local name = "item_" .. string.lower(itemId)
+	local name = UiAssets.itemIcon(itemId)
 	if not UiAssets.isPlaceholder(UiAssets.get(name)) then
 		return UiUtil.icon(name, parent, UDim2.fromOffset(px, px))
 	end
@@ -354,7 +354,13 @@ local function miniThrowButton(parent: Instance): Frame
 	f.BackgroundColor3 = Color3.fromRGB(230, 90, 60)
 	f.Parent = parent
 	UiUtil.corner(f, 999)
-	UiUtil.stroke(f, C.Text, 3)
+	if UiUtil.hasImage("btn_throw") then
+		-- 投げるボタンの画像（MobileControls と同じ）。「投げる」の文字は重ねていつも出す
+		f.BackgroundTransparency = 1
+		UiUtil.icon("btn_throw", f, UDim2.fromScale(1, 1))
+	else
+		UiUtil.stroke(f, C.Text, 3)
+	end
 	UiUtil.label("Title", f, "投げる", 18, UDim2.fromScale(1, 1))
 	return f
 end

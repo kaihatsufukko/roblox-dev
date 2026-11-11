@@ -218,6 +218,54 @@ function UiUtil.icon(name: string, parent: Instance, size: UDim2, position: UDim
 	return l
 end
 
+-- 本物の画像 ID が入っているか（仮 ID・空・知らない名前は false）。false の間は今までの文字・図形のまま出す
+function UiUtil.hasImage(name: string): boolean
+	return not UiAssets.isPlaceholder(UiAssets.get(name))
+end
+
+-- 文字のラベル・ボタンの左に小さいアイコンを足す（画像があるときだけ。無いときは何もしないので文字だけのまま）。
+-- 文字は UIPadding の左を広げてずらす（今ある UIPadding があればそれを広げる）
+function UiUtil.leadingIcon(target: GuiObject, name: string, px: number): ImageLabel?
+	if not UiUtil.hasImage(name) then
+		return nil
+	end
+	local gap = 6
+	local pad = target:FindFirstChildOfClass("UIPadding")
+	if pad == nil then
+		pad = Instance.new("UIPadding")
+		pad.Parent = target
+	end
+	local p = pad :: UIPadding
+	p.PaddingLeft = UDim.new(p.PaddingLeft.Scale, p.PaddingLeft.Offset + px + gap)
+	local img = UiUtil.icon(name, target, UDim2.fromOffset(px, px), UDim2.new(0, -(px + gap), 0.5, 0)) :: ImageLabel
+	img.Name = "LeadingIcon"
+	img.AnchorPoint = Vector2.new(0, 0.5)
+	return img
+end
+
+-- 9スライスの枠の画像を target の背面に敷く（画像があるときだけ。target の背景は透明にする）。
+-- inset = target の UIPadding（子は UIPadding の内側に置かれるので、その分だけ外へ広げる）。
+-- UIListLayout を持つ物には使わない（枠の画像も並べられてしまう）
+function UiUtil.nineSlice(target: GuiObject, name: string, inset: number?): ImageLabel?
+	if not UiUtil.hasImage(name) then
+		return nil
+	end
+	local i = inset or 0
+	local sc = UiAssets.SliceCenter
+	local img = Instance.new("ImageLabel")
+	img.Name = "Frame9Slice"
+	img.Image = UiAssets.get(name)
+	img.BackgroundTransparency = 1
+	img.ScaleType = Enum.ScaleType.Slice
+	img.SliceCenter = Rect.new(sc.x0, sc.y0, sc.x1, sc.y1)
+	img.Position = UDim2.fromOffset(-i, -i)
+	img.Size = UDim2.new(1, i * 2, 1, i * 2)
+	img.ZIndex = 0 -- 中身（ZIndex 1）より後ろ
+	img.Parent = target
+	target.BackgroundTransparency = 1
+	return img
+end
+
 -- 「[coin] 1,175」の横並び（AutomaticSize=X で桁が増えても切れない）。戻り値の数字ラベルの Text を変えて使う
 function UiUtil.coinAmount(name: string, parent: Instance, textSize: number, color: Color3?): (Frame, TextLabel)
 	local f = Instance.new("Frame")

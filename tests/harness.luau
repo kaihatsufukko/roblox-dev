@@ -30,4 +30,23 @@ function Harness.section(title: string)
 	print(title)
 end
 
+-- GameConfig.Shop.EffectReady（効果がまだ無いカテゴリを隠す印。release-checklist.md I5）を一時的に書き換えて fn を呼ぶ。
+-- 戻すのはエラーで止まったときも同じ。ready = nil なら全部 true（隠す前からあるショップの判定のテスト用）
+function Harness.withEffectReady(ready: { [string]: boolean }?, fn: () -> ())
+	local GameConfig = require("../src/shared/GameConfig")
+	local flags = GameConfig.Shop.EffectReady
+	local saved = table.clone(flags)
+	for k in saved do
+		flags[k] = if ready then ready[k] == true else true
+	end
+	local ok, err = pcall(fn)
+	table.clear(flags)
+	for k, v in saved do
+		flags[k] = v
+	end
+	if not ok then
+		error(err, 0)
+	end
+end
+
 return Harness

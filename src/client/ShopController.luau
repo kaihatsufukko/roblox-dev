@@ -20,6 +20,8 @@ local ShopLogic = require(Shared:WaitForChild("ShopLogic"))
 local ThrowConfig = require(Shared:WaitForChild("ThrowConfig"))
 local UiFormat = require(Shared:WaitForChild("UiFormat"))
 
+local UiAssets = require(Shared:WaitForChild("UiAssets"))
+
 local ShopState = require(script.Parent.ShopState)
 local UiUtil = require(script.Parent.UiUtil)
 
@@ -475,8 +477,9 @@ local function tag(parent: Instance, text: string, bg: Color3, fg: Color3, order
 	return l
 end
 
--- 商品の見た目の代わり（ViewportFrame で見せる 3D モデルはまだ無い。カテゴリと物の名前を出す）
-local function preview(parent: Instance, text: string, size: UDim2, order: number): Frame
+-- 商品の見た目の代わり（ViewportFrame で見せる 3D モデルはまだ無い。カテゴリと物の名前を出す）。
+-- スキンは物の画像（item_*）があれば、名前の文字の代わりに物の絵を出す
+local function preview(parent: Instance, text: string, size: UDim2, order: number, itemId: string?): Frame
 	local f = Instance.new("Frame")
 	f.Name = "Preview"
 	f.BackgroundColor3 = Color3.fromRGB(232, 236, 248)
@@ -484,18 +487,37 @@ local function preview(parent: Instance, text: string, size: UDim2, order: numbe
 	f.LayoutOrder = order
 	f.Parent = parent
 	UiUtil.corner(f, 10)
+	local icon = if itemId then UiAssets.itemIcon(itemId) else nil
+	if icon and UiUtil.hasImage(icon) then
+		local img = UiUtil.icon(icon, f, UDim2.fromScale(0.9, 0.9), UDim2.fromScale(0.5, 0.5))
+		img.AnchorPoint = Vector2.new(0.5, 0.5)
+		return f
+	end
 	local l = UiUtil.inkLabel("Text", f, text, 21, UDim2.fromScale(1, 1))
 	l.TextColor3 = C.InkSub
 	l.TextWrapped = true
 	return f
 end
 
-local function cardBase(parent: Instance, name: string, order: number, isSelected: boolean): TextButton
-	local card = Instance.new("TextButton")
+-- カード（枠の画像 frame_card_9slice があれば ImageButton の 9スライス、無ければ白い角丸）
+local function cardBase(parent: Instance, name: string, order: number, isSelected: boolean): GuiButton
+	local card: GuiButton
+	if UiUtil.hasImage("frame_card_9slice") then
+		local sc = UiAssets.SliceCenter
+		local ib = Instance.new("ImageButton")
+		ib.Image = UiAssets.get("frame_card_9slice")
+		ib.ScaleType = Enum.ScaleType.Slice
+		ib.SliceCenter = Rect.new(sc.x0, sc.y0, sc.x1, sc.y1)
+		ib.BackgroundTransparency = 1
+		card = ib
+	else
+		local tb = Instance.new("TextButton")
+		tb.Text = ""
+		tb.BackgroundColor3 = C.CardBg
+		card = tb
+	end
 	card.Name = name
-	card.Text = ""
 	card.AutoButtonColor = true
-	card.BackgroundColor3 = C.CardBg
 	card.LayoutOrder = order
 	card.Selectable = true
 	card.Parent = parent
@@ -543,7 +565,7 @@ local function itemCard(parent: Instance, entry: ShopCatalog.ShopEntry, order: n
 		tag(card, ShopCatalog.RarityLabel[entry.rarity], Color3.fromRGB(240, 240, 248), C.Ink, 1)
 	end
 	local itemName = if entry.targetItemId then (ThrowConfig.getItem(entry.targetItemId) :: any).displayName else ""
-	preview(card, itemName, UDim2.new(1, 0, 0.4, 0), 2)
+	preview(card, itemName, UDim2.new(1, 0, 0.4, 0), 2, entry.targetItemId)
 	local name = UiUtil.inkLabel("Name", card, entry.displayName, textSize(22, 21), UDim2.new(1, 0, 0, 26))
 	name.TextTruncate = Enum.TextTruncate.AtEnd
 	name.TextXAlignment = Enum.TextXAlignment.Left
@@ -609,6 +631,7 @@ local function robuxCard(parent: Instance, product: ShopCatalog.RobuxProduct, or
 		local t = UiUtil.inkLabel("Timer", card, `残り {UiFormat.duration(boostRemaining())}`, 21, UDim2.new(1, 0, 0, 26))
 		t.TextXAlignment = Enum.TextXAlignment.Left
 		t.LayoutOrder = 4
+		UiUtil.leadingIcon(t, "icon_timer", 22)
 		table.insert(timerLabels, t)
 	end
 	local text = ui.tag or (if ui.button and not ui.enabled then ui.button else nil)
@@ -625,10 +648,13 @@ local function robuxCard(parent: Instance, product: ShopCatalog.RobuxProduct, or
 	end)
 end
 
-local function section(order: number, title: string, cols: number): Frame
+local function section(order: number, title: string, cols: number, iconName: string?): Frame
 	local header = UiUtil.inkLabel(`H{order}`, listFrame, title, textSize(24, 22), UDim2.new(1, 0, 0, 32))
 	header.TextXAlignment = Enum.TextXAlignment.Left
 	header.LayoutOrder = order * 2
+	if iconName then
+		UiUtil.leadingIcon(header, iconName, 30) -- スキンタブの小見出しの物の絵（画像があるときだけ）
+	end
 	local grid = Instance.new("Frame")
 	grid.Name = `Grid{order}`
 	grid.BackgroundTransparency = 1
@@ -664,17 +690,20 @@ local function renderList()
 	end
 	table.clear(timerLabels)
 	local cols = if layout == "Compact" then 3 else 4
+	local neonSet = ShopCatalog.getRobux("neon_set") :: ShopCatalog.RobuxProduct
 	if currentTab == "Skin" then
 		for i, itemId in ThrowConfig.ItemOrder do
 			local item = ThrowConfig.getItem(itemId) :: any
-			local grid = section(i, item.displayName, cols)
+			local grid = section(i, item.displayName, cols, UiAssets.itemIcon(itemId))
 			for j, entry in ShopCatalog.list("Skin", itemId) do
 				itemCard(grid, entry, j)
 			end
 			-- 単品限定スキン（Robux）は中身が未決（ui-spec.md §9 #5）。決まったら GameConfig.Monetization.LimitedSkinPassIds に足す
 		end
-		local neon = section(#ThrowConfig.ItemOrder + 1, "限定スキン", cols)
-		robuxCard(neon, ShopCatalog.getRobux("neon_set") :: any, 1)
+		if ShopCatalog.isRobuxListed(neonSet) then
+			local neon = section(#ThrowConfig.ItemOrder + 1, "限定スキン", cols)
+			robuxCard(neon, neonSet, 1)
+		end
 	elseif currentTab == "Robux" then
 		note(1, "ZENII は見た目アイテムにだけ使えます。強さや点数は変わりません", C.Ink)
 		local boost = section(2, "ZENII をふやす", cols)
@@ -688,8 +717,11 @@ local function renderList()
 		for i, key in { "pack_s", "pack_m", "pack_l" } do
 			robuxCard(packs, ShopCatalog.getRobux(key) :: any, i)
 		end
-		local limited = section(4, "限定スキン", cols)
-		robuxCard(limited, ShopCatalog.getRobux("neon_set") :: any, 1)
+		-- 限定スキンはスキンの効果ができるまで出さない（release-checklist.md I5）
+		if ShopCatalog.isRobuxListed(neonSet) then
+			local limited = section(4, "限定スキン", cols)
+			robuxCard(limited, neonSet, 1)
+		end
 		note(5, "プライベートサーバー（無料）: 報酬50%・初勝利ボーナスなし")
 	else
 		local tabLabel = ""
@@ -743,7 +775,7 @@ local function renderDetail()
 	if sel.kind == "item" then
 		local entry = sel.entry
 		local itemName = if entry.targetItemId then (ThrowConfig.getItem(entry.targetItemId) :: any).displayName else ""
-		preview(detailFrame, itemName, UDim2.new(1, 0, 0, 120), 1)
+		preview(detailFrame, itemName, UDim2.new(1, 0, 0, 120), 1, entry.targetItemId)
 		local rarity = if entry.rarity then `  [{ShopCatalog.RarityLabel[entry.rarity]}]` else ""
 		detailLine(`{entry.displayName}{rarity}`, textSize(26, 22), 2)
 		detailLine(if entry.category == "Skin" then ShopCatalog.SkinNote else ShopCatalog.OtherNote, 21, 3, C.InkSub)
@@ -813,7 +845,9 @@ local function renderDetail()
 		if product.key == "boost_30m" then
 			local ui = robuxUi(product)
 			if ui.timer then
-				table.insert(timerLabels, detailLine(`残り {UiFormat.duration(boostRemaining())}`, 21, 3))
+				local t = detailLine(`残り {UiFormat.duration(boostRemaining())}`, 21, 3)
+				UiUtil.leadingIcon(t, "icon_timer", 22)
+				table.insert(timerLabels, t)
 			end
 		end
 		detailLine(UiFormat.robux(product.priceRobux), textSize(26, 24), 4)
@@ -829,13 +863,33 @@ local function renderDetail()
 	end
 end
 
+-- タブの画像（Robux商品タブは画像を使わず Robux 記号。ui-spec.md §1.5）
+local TAB_ICON: { [string]: string } = {
+	Skin = "tab_skin",
+	Landing = "tab_landing",
+	Emote = "tab_emote",
+	Title = "tab_other",
+}
+
+-- 今のタブがショップに出ていなければ（効果がまだ無いカテゴリ。release-checklist.md I5）先頭の出ているタブにする
+local function ensureListedTab()
+	local tabs = ShopCatalog.listedTabs()
+	for _, t in tabs do
+		if t.key == currentTab then
+			return
+		end
+	end
+	currentTab = if tabs[1] then tabs[1].key else "Robux"
+	selected = nil
+end
+
 local function renderTabs()
 	for _, c in tabBar:GetChildren() do
 		if c:IsA("GuiObject") then
 			c:Destroy()
 		end
 	end
-	for i, t in ShopCatalog.Tabs do
+	for i, t in ShopCatalog.listedTabs() do
 		local active = t.key == currentTab
 		local label = if t.key == "Robux" then `{utf8.char(0xE002)} {t.label}` else t.label
 		local b = Instance.new("TextButton")
@@ -855,6 +909,10 @@ local function renderTabs()
 		pad.PaddingLeft = UDim.new(0, 14)
 		pad.PaddingRight = UDim.new(0, 14)
 		pad.Parent = b
+		local icon = TAB_ICON[t.key]
+		if icon then
+			UiUtil.leadingIcon(b, icon, 32) -- タブ名の文字はいつも出す
+		end
 		if active then
 			-- 色だけでなく下線 4px で分かるように
 			local underline = Instance.new("Frame")
@@ -887,6 +945,7 @@ function render()
 		return
 	end
 	local canvas = listFrame.CanvasPosition
+	ensureListedTab()
 	renderHeader()
 	renderTabs()
 	renderList()
@@ -955,7 +1014,7 @@ function ShopController.open()
 	end, false, Enum.ContextActionPriority.High.Value, Enum.KeyCode.ButtonB)
 	-- ゲームパッド: 今のタブの先頭カード
 	local first = listFrame:FindFirstChildWhichIsA("Frame")
-	local firstCard = if first then first:FindFirstChildWhichIsA("TextButton") else nil
+	local firstCard = if first then first:FindFirstChildWhichIsA("GuiButton") else nil
 	if firstCard then
 		GuiService.SelectedObject = firstCard
 	end
@@ -1140,6 +1199,7 @@ local function build()
 	panel.Parent = root
 	UiUtil.corner(panel, 16)
 	UiUtil.padding(panel, 12)
+	UiUtil.nineSlice(panel, "frame_panel_9slice", 12) -- 枠の画像があるときだけ（無ければ今の角丸）
 
 	local title = UiUtil.inkLabel("Title", panel, "ショップ", 34, UDim2.fromOffset(240, 56))
 	title.TextXAlignment = Enum.TextXAlignment.Left

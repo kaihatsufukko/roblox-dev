@@ -564,6 +564,7 @@ local function build()
 	panel.Parent = root
 	UiUtil.corner(panel, 16)
 	UiUtil.padding(panel, 14)
+	UiUtil.nineSlice(panel, "frame_panel_9slice", 14) -- 枠の画像があるときだけ（無ければ今の角丸）
 	local maxSize = Instance.new("UISizeConstraint")
 	maxSize.MaxSize = Vector2.new(1100, math.huge)
 	maxSize.Parent = panel

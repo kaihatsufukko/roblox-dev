@@ -88,6 +88,11 @@ function ShopLogic.canPurchase(profile: ProfileLogic.Profile, itemId: any): (boo
 	if entry == nil or entry.pass ~= nil or entry.priceCoins <= 0 then
 		return false, "not_found", nil -- 無い／Game Pass の物（ZENII では買えない）／無料の標準品（買う物ではない）
 	end
+	if not ShopCatalog.isListed(entry) then
+		-- 効果がまだ無いカテゴリ（GameConfig.Shop.EffectReady が false。release-checklist.md I5）。
+		-- ショップに出していないので売らない（持っている人の所持はそのまま）
+		return false, "not_for_sale", entry
+	end
 	if ShopLogic.isOwned(profile, entry, {}) then -- Game Pass の物は上で断っている
 		return false, "already_owned", entry
 	end
@@ -262,11 +267,11 @@ function ShopLogic.profileView(profile: ProfileLogic.Profile, reason: string, pa
 end
 
 -- 結果画面の「もうすぐ買える」（ui-spec.md §3.2）: 持っていない ZENII 商品のうち、価格 − 所持 が一番小さい物
--- （Game Pass の物は ZENII で買えないので出さない）
+-- （Game Pass の物は ZENII で買えないので出さない。ショップに出していない物も出さない）
 function ShopLogic.nextTarget(owned: { string }, zenii: number): ShopCatalog.ShopEntry?
 	local best: ShopCatalog.ShopEntry? = nil
 	for _, entry in ShopCatalog.Entries do
-		if entry.pass == nil and entry.priceCoins > 0 and not table.find(owned, entry.id) then
+		if entry.pass == nil and entry.priceCoins > 0 and ShopCatalog.isListed(entry) and not table.find(owned, entry.id) then
 			if best == nil or entry.priceCoins - zenii < best.priceCoins - zenii then
 				best = entry
 			end
@@ -307,8 +312,8 @@ function ShopLogic.robuxPromptCode(key: any, ctx: PromptContext): string
 	if not ShopLogic.isDataUsable(ctx.dataStatus) then
 		return ShopLogic.dataCode(ctx.dataStatus)
 	end
-	if not ShopLogic.isRobuxForSale(product, ctx.productId) then
-		return "not_for_sale"
+	if not ShopLogic.isRobuxForSale(product, ctx.productId) or not ShopCatalog.isRobuxListed(product) then
+		return "not_for_sale" -- 限定スキンはスキンの効果ができるまで売らない（release-checklist.md I5）
 	end
 	if product.key == "double_pass" then
 		if ctx.doublePass == "Owned" then
