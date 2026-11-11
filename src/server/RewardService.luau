@@ -13,6 +13,7 @@ local GameConfig = require(Shared:WaitForChild("GameConfig"))
 local ProfileLogic = require(Shared:WaitForChild("ProfileLogic"))
 local RankLogic = require(Shared:WaitForChild("RankLogic"))
 local RewardLogic = require(Shared:WaitForChild("RewardLogic"))
+local ShopLogic = require(Shared:WaitForChild("ShopLogic"))
 
 local Remotes = require(script.Parent.Remotes)
 local DataService = require(script.Parent.DataService)
@@ -57,6 +58,12 @@ function RewardService.setMultiplierProvider(provider: (Player) -> MultiplierFla
 	multiplierProvider = provider
 end
 
+-- 付与した人ごとに呼ぶ（ShopService が ProfileUpdated(reason = "reward") を送る。「あと約Nラウンド」の平均の更新）
+local onGranted: ((Player) -> ())? = nil
+function RewardService.setOnGranted(handler: (Player) -> ())
+	onGranted = handler
+end
+
 function RewardService.start()
 	resultsRemote = Remotes.event("RoundResults")
 end
@@ -86,6 +93,8 @@ function RewardService.grant(summary: RoundSummary)
 	for _, e in ranked do
 		local p = byKey[e.key]
 		local name = p.player.DisplayName
+		-- 称号（ui-spec.md §3.1 entries[i].title）。データが使えない人は出さない
+		local titleProfile = SessionDataService.get(p.player)
 		table.insert(entries, {
 			userId = p.player.UserId,
 			name = name,
@@ -93,6 +102,7 @@ function RewardService.grant(summary: RoundSummary)
 			score = e.score,
 			ringOuts = e.ringOuts,
 			hits = e.hits,
+			title = if titleProfile then ShopLogic.equippedState(titleProfile).title else nil,
 		})
 		if p.stats.longestDistance > 0 and (longest == nil or p.stats.longestDistance > longest.distance) then
 			longest = { name = name, distance = math.floor(p.stats.longestDistance + 0.5) }
@@ -144,6 +154,9 @@ function RewardService.grant(summary: RoundSummary)
 			continue
 		end
 		task.spawn(DataService.saveNow, p.player) -- §3 Results: 付与と保存
+		if onGranted then
+			task.spawn(onGranted, p.player)
+		end
 		rewards[p.player] = {
 			participation = breakdown.participation,
 			rank = breakdown.rank,
@@ -155,17 +168,22 @@ function RewardService.grant(summary: RoundSummary)
 			total = breakdown.total,
 			balance = balance,
 			passUnknown = flags.passUnknown == true, -- 2倍パスを確認できず等倍で計算した
+			activityMet = RewardLogic.meetsActivity(p.stats.hits, p.stats.gimmickScores), -- ui-spec.md §3.1
 			myRank = e.rank,
 		}
 	end
 
+	local privateServer = isPrivateServer()
 	for _, player in Players:GetPlayers() do
+		local mine = summary.participants[player]
 		resultsRemote:FireClient(player, {
 			voided = summary.voided,
+			privateServer = privateServer, -- 参加していない人にも出す（ui-spec.md §3.1）
 			entries = entries,
 			longest = longest,
 			maxCombo = maxCombo,
 			reward = rewards[player], -- 参加していない人は nil
+			myScore = if mine and player.Parent == Players then table.clone(mine.scoreKinds) else nil, -- 本人のスコア内訳
 		})
 	end
 end

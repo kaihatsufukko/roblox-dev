@@ -323,12 +323,11 @@ return function()
 		check("copyProfile is deep for purchaseIds", not MonetizationLogic.hasPurchase(r, "x"))
 	end
 
-	H.section("DataLogic purchaseIds の検証・移行（Version 3）")
+	H.section("DataLogic purchaseIds の検証・移行（v3 で追加）")
 	do
-		eq("version 3", ProfileLogic.Version, 3)
 		check("v2 profile (no purchaseIds) valid", (DataLogic.validateProfile({ version = 2, zenii = 5, boostExpiresAt = 10 })))
 		local m = DataLogic.mergeDefaults({ version = 2, zenii = 5, boostExpiresAt = 10 })
-		check("v2 -> empty purchaseIds", #m.purchaseIds == 0 and m.boostExpiresAt == 10 and m.version == 3)
+		check("v2 -> empty purchaseIds", #m.purchaseIds == 0 and m.boostExpiresAt == 10 and m.version == ProfileLogic.Version)
 		local function reason(raw: any): string?
 			local _, why = DataLogic.validateProfile(raw)
 			return why
@@ -346,6 +345,84 @@ return function()
 		local t = DataLogic.mergeDefaults({ purchaseIds = long })
 		check("purchaseIds truncated to newest", #t.purchaseIds == ProfileLogic.PurchaseIdsMax and t.purchaseIds[1] == "p6")
 		check("purchaseIds not shared", t.purchaseIds ~= long)
+	end
+
+	H.section("DataLogic 所持品・装備の検証・移行（Version 4）")
+	do
+		eq("version 4", ProfileLogic.Version, 4)
+		local n = ProfileLogic.new()
+		check("new: no owned, default equips", #n.owned == 0 and next(n.equippedSkins) == nil)
+		check("new: default landing/title", n.equippedLanding == "land_dust" and n.equippedTitle == "title_rookie")
+
+		-- v2 -> v3 -> v4: 各版の項目は残り、足りない項目は既定値
+		local v2 = { version = 2, zenii = 40, roundsPlayed = 3, boostExpiresAt = NOW, recentRewards = { 5, 6 } }
+		local v3 = { version = 3, zenii = 41, boostExpiresAt = NOW, purchaseIds = { "P9" } }
+		local v1 = { version = 1, zenii = 7 }
+		for label, raw in { v1 = v1, v2 = v2, v3 = v3 } :: { [string]: any } do
+			check(`{label} valid`, (DataLogic.validateProfile(raw)))
+			local p = DataLogic.mergeDefaults(raw)
+			check(`{label} -> v4`, p.version == 4 and p.zenii == raw.zenii)
+			check(`{label} -> empty owned`, #p.owned == 0 and next(p.equippedSkins) == nil)
+			check(`{label} -> default equips`, p.equippedLanding == "land_dust" and p.equippedTitle == "title_rookie")
+		end
+		local m2 = DataLogic.mergeDefaults(v2)
+		check("v2 keeps boost/recent, gets purchaseIds", m2.boostExpiresAt == NOW and #m2.recentRewards == 2 and #m2.purchaseIds == 0)
+		local m3 = DataLogic.mergeDefaults(v3)
+		check("v3 keeps purchaseIds", m3.purchaseIds[1] == "P9" and m3.boostExpiresAt == NOW)
+
+		-- 読み込み（decideLoad）経由でも v4 になり、保存・JSON 往復で残る
+		local loaded = DataLogic.decideLoad({ profile = v2, saveCount = 8 }, JOB, NOW)
+		local lp = (loaded.record :: any).profile :: ProfileLogic.Profile
+		check("load v2 -> v4", loaded.ok and lp.version == 4 and lp.equippedTitle == "title_rookie")
+		lp.owned = { "skin_ball_melon" }
+		lp.equippedSkins = { Ball = "skin_ball_melon" }
+		lp.equippedLanding = "land_confetti"
+		local saved = DataLogic.decideSave({ profile = v2, session = { jobId = JOB, lockedAt = NOW }, saveCount = 9 }, JOB, 9, lp, NOW, false)
+		local json = roundTrip((saved.record :: any).profile)
+		check("v4 survives JSON", json.version == 4 and json.owned[1] == "skin_ball_melon" and json.equippedSkins.Ball == "skin_ball_melon")
+		local reloaded = DataLogic.decideLoad({ profile = json, saveCount = 10 }, JOB, NOW)
+		local rp = (reloaded.record :: any).profile
+		check("v4 reload keeps equips", reloaded.ok and rp.equippedLanding == "land_confetti" and rp.owned[1] == "skin_ball_melon")
+		-- 空の equippedSkins は JSON で [] になるが、読み込める
+		local emptySkins = roundTrip(DataLogic.copyProfile(ProfileLogic.new()))
+		check("empty equippedSkins JSON reload", DataLogic.decideLoad({ profile = emptySkins }, JOB, NOW).ok)
+
+		-- v4 のサーバーが書いたデータを v3 のサーバーは読まない（too_new）。v5 も同様
+		eq("v5 too new", (select(2, DataLogic.validateProfile({ version = 5 }))), "too_new")
+
+		local function reason(raw: any): string?
+			local _, why = DataLogic.validateProfile(raw)
+			return why
+		end
+		check("owned ok", reason({ owned = { "skin_ball_melon", "unknown_future_item" } }) == nil)
+		eq("owned not table", reason({ owned = "x" }), "owned")
+		eq("owned number", reason({ owned = { 5 } }), "owned")
+		eq("owned empty string", reason({ owned = { "" } }), "owned")
+		eq("owned map", reason({ owned = { a = "skin_ball_melon" } }), "owned")
+		eq("owned id too long", reason({ owned = { string.rep("a", ProfileLogic.ItemIdMaxLength + 1) } }), "owned")
+		local many = {}
+		for i = 1, ProfileLogic.OwnedMax + 1 do
+			many[i] = `i{i}`
+		end
+		eq("owned too many", reason({ owned = many }), "owned")
+		check("equippedSkins ok", reason({ equippedSkins = { Ball = "skin_ball_melon" } }) == nil)
+		eq("equippedSkins not table", reason({ equippedSkins = true }), "equippedSkins")
+		eq("equippedSkins number key", reason({ equippedSkins = { "skin_ball_melon" } }), "equippedSkins")
+		eq("equippedSkins number value", reason({ equippedSkins = { Ball = 3 } }), "equippedSkins")
+		eq("equippedLanding number", reason({ equippedLanding = 1 }), "equippedLanding")
+		eq("equippedLanding empty", reason({ equippedLanding = "" }), "equippedLanding")
+		eq("equippedTitle table", reason({ equippedTitle = {} }), "equippedTitle")
+		eq("corrupt v4 field -> load corrupt", DataLogic.decideLoad({ profile = { version = 4, owned = 1 } }, JOB, NOW).reason, "corrupt")
+
+		local d = DataLogic.mergeDefaults({ owned = { "a", "b", "a" } })
+		check("owned duplicates merged", #d.owned == 2)
+		local src = { owned = { "a" }, equippedSkins = { Ball = "a" } }
+		local c = DataLogic.mergeDefaults(src)
+		check("owned/equips not shared with raw", c.owned ~= src.owned and c.equippedSkins ~= src.equippedSkins)
+		local cp = DataLogic.copyProfile(c)
+		table.insert(cp.owned, "z")
+		cp.equippedSkins.Crate = "z"
+		check("copyProfile deep for owned/equips", #c.owned == 1 and c.equippedSkins.Crate == nil)
 	end
 
 	H.section("DataLogic.storeName（Studio は別の DataStore。監査 c4596c9 低6）")

@@ -14,6 +14,7 @@ local RemoteGuard = require(script.RemoteGuard)
 local RewardService = require(script.RewardService)
 local RoundService = require(script.RoundService)
 local ScoreService = require(script.ScoreService)
+local ShopService = require(script.ShopService)
 local ThrowService = require(script.ThrowService)
 
 ArenaService.start() -- 実行時フォルダとアリーナの寸法（ほかのサービスより先）
@@ -30,4 +31,8 @@ ThrowService.start()
 ItemSpawnService.start()
 GimmickService.start()
 RewardService.start()
+ShopService.start() -- ショップの Remote（購入・装備・Robux の購入画面）
+RewardService.setOnGranted(function(player)
+	ShopService.pushProfile(player, "reward")
+end)
 RoundService.start() -- 最後（ほかのサービスのフックを設定する）

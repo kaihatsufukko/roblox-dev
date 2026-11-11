@@ -250,6 +250,21 @@ GameConfig.Monetization = {
 	DoublePassId = 0, -- ZENII 2倍パス（Game Pass 199 R$）。TODO: 公開時に本物の ID
 	BoostProductId = 0, -- 30分ZENIIブースト（Developer Product 25 R$）。TODO: 公開時に本物の ID
 	BoostDurationSeconds = 30 * 60, -- 1回の購入で延びる秒数（重ねると延長）
+	-- ui-spec.md §2.3 の残りの Robux 商品（すべて仮 ID。0 の間はショップで「準備中」）
+	PackSmallProductId = 0, -- ZENIIパック（小）500 ZENII（Developer Product 49 R$）
+	PackMediumProductId = 0, -- ZENIIパック（中）1,500 ZENII（Developer Product 129 R$）
+	PackLargeProductId = 0, -- ZENIIパック（大）4,000 ZENII（Developer Product 299 R$）
+	NeonSetPassId = 0, -- ネオンスキンセット（Game Pass 199 R$）
+	LimitedSkinPassIds = {} :: { [string]: number }, -- 単品限定スキン（Game Pass 75 R$）。skinId -> ID（中身は未決 ui-spec.md §9 #5）
+}
+
+-- ショップ（ui-spec.md §2）。価格は ShopCatalog（economy-and-shop.md の確定値）
+GameConfig.Shop = {
+	ConfirmThreshold = 1000, -- この価格（ZENII）以上は購入確認ダイアログを出す（§2.5）
+	RewardAverageBase = 25, -- 「あと約Nラウンド」の暫定の平均（§2.4.2）
+	RewardAverageMinRounds = 5, -- この回数以上遊んだら直近の平均を使う
+	RoundsToAffordCap = 100, -- これを超えたら「あと約100ラウンド以上」
+	ReplyTimeout = 10, -- （仮）購入・装備の返事・Robux の反映をこの秒数待つ
 }
 
 -- §4.1 方向の上下角（direction の y 成分の範囲 = sin(-30°)..sin(60°)）
@@ -258,10 +273,15 @@ GameConfig.Throw = {
 	MaxPitch = 0.866,
 }
 
--- §11 Remote ごとのレート制限（1秒あたりの回数。超えたら黙って捨てる）
+-- §11 Remote ごとのレート制限（1秒あたりの回数。RemoteEvent は超えたら黙って捨てる。
+-- RemoteFunction は { ok = false, code = "rate_limited" } を返す）
 GameConfig.RateLimits = {
 	ThrowChargeStart = 10,
 	ThrowRelease = 10,
+	ShopPurchase = 2, -- game-spec.md §11
+	ShopEquip = 2, -- （仮）ui-spec.md §9 #10
+	ShopPromptRobux = 2, -- （仮）
+	ShopGetState = 2, -- （仮）
 }
 
 -- §11 移動距離のチェック（テレポート対策。MovementLogic / MovementService）

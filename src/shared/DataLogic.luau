@@ -55,6 +55,10 @@ local function isInteger(v: any): boolean
 	return isFiniteNumber(v) and math.floor(v) == v
 end
 
+local function isItemId(v: any): boolean
+	return type(v) == "string" and #v > 0 and #v <= ProfileLogic.ItemIdMaxLength
+end
+
 -- 保存されていたプロフィールの検証。足りない項目（古い版）は OK（mergeDefaults で埋める）。
 -- あるのに型・値がおかしい項目は NG（勝手に 0 に直すと所持 ZENII が消えるので、読み込み失敗にする）。
 function DataLogic.validateProfile(raw: any): (boolean, string?)
@@ -118,6 +122,42 @@ function DataLogic.validateProfile(raw: any): (boolean, string?)
 			end
 		end
 	end
+	-- v4: 所持品と装備。中身の id がカタログに今あるかは見ない（商品を消しても読み込みを失敗させない。
+	-- 使うときに ShopLogic が無い id を無視する）。形だけ確かめる
+	local owned = raw.owned
+	if owned ~= nil then
+		if type(owned) ~= "table" then
+			return false, "owned"
+		end
+		local n = #owned
+		if n > ProfileLogic.OwnedMax then
+			return false, "owned"
+		end
+		for k, v in owned do
+			if not isInteger(k) or k < 1 or k > n or not isItemId(v) then
+				return false, "owned"
+			end
+		end
+	end
+	local skins = raw.equippedSkins
+	if skins ~= nil then
+		if type(skins) ~= "table" then
+			return false, "equippedSkins"
+		end
+		local count = 0
+		for k, v in skins do
+			count += 1
+			if not isItemId(k) or not isItemId(v) or count > ProfileLogic.OwnedMax then
+				return false, "equippedSkins"
+			end
+		end
+	end
+	if raw.equippedLanding ~= nil and not isItemId(raw.equippedLanding) then
+		return false, "equippedLanding"
+	end
+	if raw.equippedTitle ~= nil and not isItemId(raw.equippedTitle) then
+		return false, "equippedTitle"
+	end
 	return true, nil
 end
 
@@ -151,6 +191,25 @@ function DataLogic.mergeDefaults(raw: { [string]: any }): ProfileLogic.Profile
 			table.insert(p.purchaseIds, list[i])
 		end
 	end
+	-- v3 以前 -> v4: 所持品なし・標準の装備（ProfileLogic.new の既定値のまま）
+	if raw.owned ~= nil then
+		for _, id in raw.owned :: { string } do
+			if not table.find(p.owned, id) then -- 重複は1つにまとめる
+				table.insert(p.owned, id)
+			end
+		end
+	end
+	if raw.equippedSkins ~= nil then
+		for item, skin in raw.equippedSkins :: { [string]: string } do
+			p.equippedSkins[item] = skin
+		end
+	end
+	if raw.equippedLanding ~= nil then
+		p.equippedLanding = raw.equippedLanding
+	end
+	if raw.equippedTitle ~= nil then
+		p.equippedTitle = raw.equippedTitle
+	end
 	p.version = ProfileLogic.Version
 	return p
 end
@@ -165,6 +224,10 @@ function DataLogic.copyProfile(profile: ProfileLogic.Profile): ProfileLogic.Prof
 		roundsPlayed = profile.roundsPlayed,
 		boostExpiresAt = profile.boostExpiresAt,
 		purchaseIds = table.clone(profile.purchaseIds),
+		owned = table.clone(profile.owned),
+		equippedSkins = table.clone(profile.equippedSkins),
+		equippedLanding = profile.equippedLanding,
+		equippedTitle = profile.equippedTitle,
 	}
 end
 

@@ -15,6 +15,8 @@ local DataLogic = require(Shared:WaitForChild("DataLogic"))
 local MonetizationLogic = require(Shared:WaitForChild("MonetizationLogic"))
 local ProfileLogic = require(Shared:WaitForChild("ProfileLogic"))
 local RewardLogic = require(Shared:WaitForChild("RewardLogic"))
+local ShopCatalog = require(Shared:WaitForChild("ShopCatalog"))
+local ShopLogic = require(Shared:WaitForChild("ShopLogic"))
 
 local SessionDataService = {}
 
@@ -102,6 +104,28 @@ function SessionDataService.applyBoostPurchase(
 	local expires, undo = MonetizationLogic.applyBoostPurchase(profile, purchaseId, now)
 	player:SetAttribute("BoostExpiresAt", expires)
 	return undo
+end
+
+-- ZENII での購入を反映する（判定は ShopService が ShopLogic.canPurchase で済ませておく）。新しい残高。
+-- プロフィールが使えないときは nil（何もしない）
+function SessionDataService.applyPurchase(player: Player, entry: ShopCatalog.ShopEntry): number?
+	local profile = SessionDataService.get(player)
+	if not profile then
+		return nil
+	end
+	local balance = ShopLogic.applyPurchase(profile, entry)
+	player:SetAttribute("Zenii", balance)
+	return balance
+end
+
+-- 装備を反映する。プロフィールが使えないときは false
+function SessionDataService.applyEquip(player: Player, entry: ShopCatalog.ShopEntry, equip: boolean): boolean
+	local profile = SessionDataService.get(player)
+	if not profile then
+		return false
+	end
+	ShopLogic.applyEquip(profile, entry, equip)
+	return true
 end
 
 -- applyBoostPurchase の取り消し（保存に失敗したとき）

@@ -21,6 +21,17 @@ export type Participant = {
 	stats: ScoreLogic.PlayerRoundStats,
 	lastInputAt: number,
 	wasIdle: boolean,
+	-- 結果画面の「あなたのスコア」内訳（ui-spec.md §3.1 myScore）。ScoreEvent の点を種類ごとに足す
+	scoreKinds: { hit: number, distance: number, ringOut: number, gimmick: number, selfFall: number },
+}
+
+local KIND_KEY: { [string]: string } = {
+	Hit = "hit",
+	Distance = "distance",
+	RingOut = "ringOut",
+	Pad = "gimmick",
+	Target = "gimmick",
+	SelfFall = "selfFall",
 }
 
 type HitEntry = {
@@ -48,6 +59,12 @@ local function publish(p: Participant)
 end
 
 local function send(p: Participant, payload: { [string]: any })
+	local key = KIND_KEY[payload.kind]
+	local points = tonumber(payload.points)
+	if key and points then
+		local kinds = p.scoreKinds :: any
+		kinds[key] += points
+	end
 	local now = os.clock()
 	payload.total = p.stats.score
 	payload.comboRemaining = ComboLogic.remaining(p.stats.combo, now)
@@ -100,6 +117,7 @@ function ScoreService.addParticipant(player: Player, now: number)
 		stats = ScoreLogic.newPlayerStats(),
 		lastInputAt = now,
 		wasIdle = false,
+		scoreKinds = { hit = 0, distance = 0, ringOut = 0, gimmick = 0, selfFall = 0 },
 	}
 	participants[player] = p
 	player:SetAttribute("RoundParticipant", true)

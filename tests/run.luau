@@ -228,6 +228,7 @@ require("./knockback_spec")()
 require("./config_spec")()
 require("./arena_spec")()
 require("./data_spec")()
+require("./shop_spec")()
 require("./movement_spec")()
 
 print("")

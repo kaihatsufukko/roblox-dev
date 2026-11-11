@@ -13,15 +13,24 @@ export type Profile = {
 	roundsPlayed: number,
 	boostExpiresAt: number, -- 30分ZENIIブーストの有効期限（os.time の秒）。0 = なし（v2 で追加）
 	purchaseIds: { string }, -- 付与済みの Developer Product の PurchaseId（古い順、最大 PurchaseIdsMax 件。二重付与防止。v3 で追加）
+	-- 以下 v4 で追加（docs/ui-spec.md §5.2「保存データの追加」。仕様書では v3 と書いているが、v3 は purchaseIds で使用済み）
+	owned: { string }, -- ZENII で買った商品の id（買った順）。無料の標準品（価格 0）は入れない（ShopLogic.isOwned が常に所持扱い）
+	equippedSkins: { [string]: string }, -- 物の id（ThrowConfig.Items のキー）-> スキンの id。無い物は元の見た目
+	equippedLanding: string, -- 着地エフェクトの id
+	equippedTitle: string, -- 称号の id
 }
 
 local ProfileLogic = {}
 
--- 1: 最初の形 / 2: boostExpiresAt を追加 / 3: purchaseIds を追加
-ProfileLogic.Version = 3
+-- 1: 最初の形 / 2: boostExpiresAt を追加 / 3: purchaseIds を追加 / 4: 所持品と装備（owned, equipped*）を追加
+ProfileLogic.Version = 4
 ProfileLogic.RecentRewardsMax = 10
 ProfileLogic.PurchaseIdsMax = 50 -- 覚えておく PurchaseId の件数（超えたら古いものから捨てる）
 ProfileLogic.PurchaseIdMaxLength = 128 -- PurchaseId として受け付ける文字数の上限（検証用）
+ProfileLogic.ItemIdMaxLength = 64 -- 商品 id として受け付ける文字数の上限（検証用。ShopPurchase の引数と同じ）
+ProfileLogic.OwnedMax = 500 -- 所持品の件数の上限（検証用。これより多いデータは壊れているとみなす）
+ProfileLogic.DefaultLanding = "land_dust" -- 最初から装備している着地エフェクト（ShopCatalog の無料品）
+ProfileLogic.DefaultTitle = "title_rookie" -- 最初から装備している称号（ShopCatalog の無料品）
 
 function ProfileLogic.new(): Profile
 	return {
@@ -32,6 +41,10 @@ function ProfileLogic.new(): Profile
 		roundsPlayed = 0,
 		boostExpiresAt = 0,
 		purchaseIds = {},
+		owned = {},
+		equippedSkins = {},
+		equippedLanding = ProfileLogic.DefaultLanding,
+		equippedTitle = ProfileLogic.DefaultTitle,
 	}
 end
 

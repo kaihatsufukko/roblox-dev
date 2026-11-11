@@ -15,6 +15,7 @@
 --   - GameConfig.Monetization の ID が仮 ID（0）の間は、所持なし・販売なし
 --
 -- Player の属性（表示用。ショップ UI はこれを見てボタンを出す／隠す）:
+--   DoublePassState "Owned" / "NotOwned" / "Unknown"（ui-spec.md §2.6.1。Unknown のあいだ UI はブーストを「確認中…」にする）
 --   HasDoublePass  2倍パスを持っている（確認できたときだけ true）
 --   CanBuyBoost    ブーストの購入ボタンを出してよい（2倍パスを持っていないと確認済み・本物の ID・データ読み込み済み）
 
@@ -42,10 +43,24 @@ local function passStateOf(player: Player): MonetizationLogic.PassState
 	return MonetizationLogic.passState(passCache[player])
 end
 
+local passChangedHandlers: { (Player) -> () } = {}
+
 local function publish(player: Player)
 	local state = passStateOf(player)
+	local before = player:GetAttribute("DoublePassState")
+	player:SetAttribute("DoublePassState", state)
 	player:SetAttribute("HasDoublePass", state == "Owned")
 	player:SetAttribute("CanBuyBoost", MonetizationLogic.canPromptBoost(state, DataService.canSave(player)))
+	if before ~= nil and before ~= state then
+		for _, handler in passChangedHandlers do
+			task.spawn(handler, player)
+		end
+	end
+end
+
+-- 2倍パスの所持状態が変わったとき（購入・確認できた）に呼ぶ（ShopService が ProfileUpdated を送る）
+function MonetizationService.onPassChanged(handler: (Player) -> ())
+	table.insert(passChangedHandlers, handler)
 end
 
 -- UserOwnsGamePassAsync を1回呼ぶ（yield する）。確認できたらキャッシュして true
