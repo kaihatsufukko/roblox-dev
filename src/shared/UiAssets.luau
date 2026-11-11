@@ -39,6 +39,10 @@ local UiAssets = {
 		tab_landing = PLACEHOLDER,
 		tab_other = PLACEHOLDER,
 		tab_skin = PLACEHOLDER,
+		btn_help = PLACEHOLDER,
+		icon_hint = PLACEHOLDER,
+		icon_mouse_left = PLACEHOLDER,
+		icon_touch_hold = PLACEHOLDER,
 	} :: { [string]: string },
 
 	-- 仮の間の代用表示（ui-spec.md §1.5 の表）。nil = 代用なし（文字がいつも横に出ている）。
