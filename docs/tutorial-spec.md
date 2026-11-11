@@ -122,13 +122,16 @@ else
 end
 ```
 
+- **順番の決まり**: `tutorialDone` を決める処理は、`roundsPlayed` を写した（移行した）**あと**に置く。前に置くと `roundsPlayed` がまだ 0 のままなので、何回も遊んだ人にも毎回遊び方が出てしまう（T30 で確かめる）。
 - 古いサーバーが項目を捨てて保存したあとも、次に読んだときこの式で元に戻る（3ラウンド以上遊んだ人は 2）。
 - 3ラウンド未満の人は、もう一度最初から出る（害は小さい）。
 
 ### 2.3 クライアントへの渡し方【新規提案】
 
-- Player 属性 `TutorialDone`（number）。`SessionDataService` がデータを読み込んだとき（`Zenii` と同じ所）と、`TutorialDone` Remote で値が変わったときに書く。
+- Player 属性 `TutorialDone`（number）。書くのは、新しいサーバーモジュール `src/server/TutorialService`【新規提案】。`SessionDataService` には置かない（置くと `DataService` と require が輪になるため）。
+- `TutorialService` は【既存】属性 `DataStatus` の変化を見て、データが使える状態になったとき `SessionDataService.get(player)` の `tutorialDone` を属性に書く。そのあと `TutorialDone` Remote で値が変わったときにも書く。
 - 読み込み前・失敗中は **属性なし（nil）**。
+- データを読めなくなったとき（読み込み失敗・データが使えない状態になったとき）は、`TutorialService` が属性 `TutorialDone` を消す（nil にする）。古い値が残って、自動表示の判定（§2.4）を間違えないようにするため。
 - `ProfileUpdated` には入れない（ui-spec.md §5.2 の「値の出どころを1つに」と同じ）。
 
 ### 2.4 自動で出すかどうか（読み込めないときを含む）
@@ -559,19 +562,19 @@ game-spec.md §4.2 と今のコード（`ThrowController` / `MobileControls`）�
 
 | Remote | 受け付けたときにすること | 影響 |
 |---|---|---|
-| `TutorialDone(stage)` | `profile.tutorialDone = max(今の値, stage)` にして保存の印（dirty）を付ける。属性 `TutorialDone` を更新 | **遊び方を自動で出すかどうかだけ**。点数・コンボ・順位・ZENII・所持品・投げる性能・当たり判定・移動のどれにも使わない |
+| `TutorialDone(stage)` | `profile.tutorialDone = max(今の値, stage)` にして保存の印（dirty）を付ける。属性 `TutorialDone` を更新（受け口は `TutorialService`） | **遊び方を自動で出すかどうかだけ**。点数・コンボ・順位・ZENII・所持品・投げる性能・当たり判定・移動のどれにも使わない |
 
 ### 10.3 チート上の影響がない理由
 
 | 心配 | 答え |
 |---|---|
-| 偽の `TutorialDone` を送る | 自分の遊び方が出なくなる／出るだけ。ほかの人にも報酬にも影響しない。値は整数 1〜`Parts` だけ受け付け、減らせない |
+| 偽の `TutorialDone` を送る（受け口は `TutorialService`） | 自分の遊び方が出なくなる／出るだけ。ほかの人にも報酬にも影響しない。値は整数 1〜`Parts` だけ受け付け、減らせない |
 | 何度も送って保存を増やす | レート制限 毎秒1回（`GameConfig.RateLimits.TutorialDone = 1`（仮））。値が変わらないときは dirty にしない（保存しない）。保存は【既存】8秒ごとのまとめ保存（`GameConfig.Data.FlushInterval`）に乗る |
 | 遊び方を見たら ZENII がもらえる？ | **もらえない**（付けない。付けるとサブアカウントで稼ぐ理由になる） |
 | ヒントの判定をクライアントでいじる | 表示が変わるだけ。ヒントは何もサーバーに送らない |
 | カードを開いたまま無敵・安全になる？ | ならない。カードは見た目だけで、キャラの状態・当たり判定・放置判定（サーバーの `ScoreService.updateIdle`）は変わらない。カードは Playing では出ない |
 | 遊び方中にほかの人を邪魔できる？ | できない。カードは本人の画面だけ |
-| データが読めないときに送られた | 何もしない（`SessionDataService.get(player) == nil` なら捨てる。返事もしない） |
+| データが読めないときに送られた | 何もしない（`TutorialService` が `SessionDataService.get(player) == nil` を見て捨てる。返事もしない） |
 
 ---
 
@@ -586,13 +589,13 @@ game-spec.md §4.2 と今のコード（`ThrowController` / `MobileControls`）�
 - RemoteFunction にしない（返事が要らない。結果は属性 `TutorialDone` で分かる）。
 - 作り方: 【既存】`Remotes.event("TutorialDone")`、受け取りは【既存】`RemoteGuard.connect(remote, GameConfig.RateLimits.TutorialDone, handler)`（超えたら黙って捨てる）。
 
-サーバー側の確認（`SessionDataService` か小さい `TutorialService`）:
+サーバー側の確認（受け口は新しい `src/server/TutorialService`。`SessionDataService` には置かない。理由は §2.3）:
 
 | 順 | 確認 | 失敗のとき |
 |---|---|---|
 | 1 | レート制限（毎秒1回（仮）） | 黙って捨てる |
 | 2 | `type(stage) == "number"`、整数、`1 <= stage <= GameConfig.Tutorial.Parts`（NaN・小数・範囲外は不可） | `RemoteGuard.reject(player, "TutorialDone", "bad_stage")` |
-| 3 | データが使える（`SessionDataService.get(player) ~= nil`） | 黙って捨てる（Loading 中に見終わった人は、読めたあとも 0 のまま → 次のセッションでもう一度出る。害は小さい） |
+| 3 | データが使える（`TutorialService` が `SessionDataService.get(player) ~= nil` を確かめる） | 黙って捨てる（Loading 中に見終わった人は、読めたあとも 0 のまま → 次のセッションでもう一度出る。害は小さい） |
 | 4 | `TutorialLogic.applyDone(profile.tutorialDone, stage)` が今より大きい値を返す | 何もしない |
 | 5 | `profile.tutorialDone` を更新 → 属性 `TutorialDone` → 保存の印（【既存】まとめ保存） | — |
 
@@ -602,7 +605,9 @@ game-spec.md §4.2 と今のコード（`ThrowController` / `MobileControls`）�
 
 | 属性 | 中身 | 書くところ | 状態 |
 |---|---|---|---|
-| `TutorialDone` | number（0〜Parts）。nil = データ未読み込み・失敗 | SessionDataService | 【新規提案】 |
+| `TutorialDone` | number（0〜Parts）。nil = データ未読み込み・失敗・使えない状態 | TutorialService | 【新規提案】 |
+
+- データを読めなくなったとき（読み込み失敗・使えない状態）は、`TutorialService` が属性 `TutorialDone` を nil にする（§2.3）。
 
 ### 11.3 設定（`GameConfig.Tutorial`）【新規提案】
 
@@ -644,7 +649,8 @@ GameConfig.RateLimits.TutorialDone = 1 -- （仮）
 | `ThrowController.luau` | `src/client` | 【変更提案】 | `lastReleaseAlpha` を残す（1行） |
 | `ShopController.luau` | `src/client` | 【変更提案】 | `ShopHud` を 212 高に。「あそびかた」ボタンを置ける場所を返す `ShopController.getHudFrame()` |
 | `ProfileLogic` / `DataLogic` | `src/shared` | 【変更提案】 | §2.2 |
-| `SessionDataService` | `src/server` | 【変更提案】 | 属性 `TutorialDone`、`TutorialDone` Remote の受け取り（§11.1） |
+| `TutorialService.luau` | `src/server` | 【新規提案】 | `TutorialDone` Remote の受け取りと確認（§11.1）、属性 `TutorialDone` の書き込みと消去（§2.3）。`SessionDataService` を require して `get(player)` を読む（逆向きの require はしない） |
+| `SessionDataService` | `src/server` | 【変更提案（最小）】 | 属性の初期値を書く入口だけ。`TutorialDone` の属性も Remote も持たない（`get(player)` の profile に `tutorialDone` が入るだけ） |
 | `init.client.luau` | `src/client` | 【変更提案】 | `ShopController.start()` の後に `TutorialController.start()`、`TutorialHintController.start()` |
 
 - 文言を `TutorialText` に集めるのは、Lune で「数字が Config と一致するか」「ダメな言葉が入っていないか」を調べるため（§13）。
@@ -667,6 +673,11 @@ GameConfig.RateLimits.TutorialDone = 1 -- （仮）
 | T6 | `tutorialDone = -1` / `1.5` / `"2"` / NaN → `validateProfile` が false |
 | T7 | `copyProfile` で `tutorialDone` が写る。元を変えてもコピーは変わらない |
 | T8 | `version = 5` のデータは今までどおり `too_new`（この変更で版の決まりが崩れていない） |
+| T30 | 移行の順番: `tutorialDone` が無く `roundsPlayed = 5` のデータを `mergeDefaults` に通すと `Parts`（2）になる。`roundsPlayed` を写す前に決めると 0 になってしまうので、順番が守られているか確かめる |
+
+**既存テストへの影響**: 項目を足すと既存テストが2つ落ちるので、この2つにも `tutorialDone` を足す。
+- `tests/purchase_spec.luau:747` のキー一覧
+- `tests/save_queue_spec.luau` の `SAMPLE`（2か所）
 
 ### 13.2 TutorialLogic
 
@@ -740,7 +751,7 @@ GameConfig.RateLimits.TutorialDone = 1 -- （仮）
 |---|---|---|
 | 1 | `TutorialText` と `TutorialLogic`（純関数）＋ Lune テスト T9〜T12・T22〜T27 | なし |
 | 2 | 保存データ `tutorialDone`（`ProfileLogic` / `DataLogic`）＋ T1〜T8。版は 4 のまま | なし |
-| 3 | `GameConfig.Tutorial`・`RateLimits.TutorialDone`、`SessionDataService` の属性と `TutorialDone` Remote（§11）＋ T28 | 2 |
+| 3 | `GameConfig.Tutorial`・`RateLimits.TutorialDone`、`TutorialService`（新規。属性と `TutorialDone` Remote、§11）＋ T28 | 2 |
 | 4 | `TutorialController`: カード（Regular → Compact → 縦長）、端末の出し分け、スキップ・目次、`ShopHud` に「あそびかた」ボタン | 1・3 |
 | 5 | 自動表示（§3。前半・後半、Countdown で閉じる、読み込めないとき） | 4 |
 | 6 | `TutorialHintLogic` ＋ T13〜T21、`TutorialHintController`、`ThrowController.lastReleaseAlpha` | 1 |
