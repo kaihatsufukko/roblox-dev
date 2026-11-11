@@ -45,7 +45,7 @@
 | A3 | アップロードでもらえた番号（アセットID）を一覧にして、スクリプターに渡す | オーナー | 未 | — |
 | A4 | `src/shared/UiAssets.luau` の `rbxassetid://0` を、本物の番号（`rbxassetid://123456…`）に35か所差し替える | スクリプター | 未 | `src/shared/UiAssets.luau:9-46` |
 | A5 | **A4 と同時に、テストも直す。** 今のテストは「全部が仮の番号であること」を確かめているので、本物の番号を入れると **テストが落ちる**（`every png has a key, all placeholders` と `placeholder detected`） | スクリプター | 未 | `tests/shop_spec.luau:364-376` |
-| A6 | 今コードが実際に使っている画像は8枚だけ（icon_coin, icon_lock, icon_check, icon_close, icon_crown_gold/silver/bronze, btn_shop）。残り27枚（投げる物・タブ・照準・投げるボタン など）は、画面の側がまだ画像を使うようになっていない。公開までに画面につなぐか、文字のままで出すかを決める | プロデューサー | 要確認 | `src/client/` の `UiUtil.icon(...)` の呼び出し（ShopController・ResultController・DataStatusController・UiUtil だけ） |
+| A6 | 今コードが実際に使っている画像は8枚だけ（icon_coin, icon_lock, icon_check, icon_close, icon_crown_gold/silver/bronze, btn_shop）。残り27枚（投げる物・タブ・照準・投げるボタン など）は、画面の側がまだ画像を使うようになっていない。公開までに画面につなぐか、文字のままで出すかを決める **【決定 2026-11-12】27枚は画面につなぐ。遊び方表示の次にスクリプターが作る** | プロデューサー | 未（つなぐと決定） | `src/client/` の `UiUtil.icon(...)` の呼び出し（ShopController・ResultController・DataStatusController・UiUtil だけ） |
 | A7 | UiAssets のコメントにある `tests/ui_spec.luau` は存在しない（実際の確認は `tests/shop_spec.luau` にある）。コメントを直す（小さい） | スクリプター | 未 | `src/shared/UiAssets.luau:5` |
 
 ---
@@ -74,12 +74,12 @@
 |---|---|---|---|---|
 | P1 | Creator Dashboard で **Game Pass** を作る: ZENII 2倍パス（199 R$）、ネオンスキンセット（199 R$）。商品の画像と説明文も付ける | オーナー | 未 | `GameConfig.luau:257, 264`（ID が 0） |
 | P2 | Creator Dashboard で **Developer Product** を作る: 30分ZENIIブースト（25 R$）、ZENIIパック 小（49 R$）・中（129 R$）・大（299 R$） | オーナー | 未 | `GameConfig.luau:258, 261-263` |
-| P3 | 単品限定スキンの **中身を決める**（何種類、どの物、名前、色）。決まるまで Game Pass は作れない | オーナー | 未 | ui-spec.md §9 #5、purchase-grant-spec.md §4.7 |
+| P3 | 単品限定スキンの **中身を決める**（何種類、どの物、名前、色）。決まるまで Game Pass は作れない **【決定 2026-11-12】プランナーが案を3つ出し、タイラさんが選ぶ** | オーナー | 作業中（案を提出済み） | ui-spec.md §9 #5、purchase-grant-spec.md §4.7 |
 | P4 | 単品限定スキンを売る処理を作る（カタログ・所持の確認・装備） | スクリプター | 未 | `MonetizationService.luau:53-61`（確認するのは `double_pass` と `neon_set` だけ） |
 | P5 | 作った商品の番号を `src/shared/GameConfig.luau` の `GameConfig.Monetization`（`DoublePassId`, `BoostProductId`, `PackSmallProductId`, `PackMediumProductId`, `PackLargeProductId`, `NeonSetPassId`, `LimitedSkinPassIds`）に入れる | スクリプター（番号はオーナーから） | 未 | `GameConfig.luau:256-274` |
 | P6 | 番号を入れたら、同じ番号が2つの商品に入っていないことを確かめる（コードは同じ番号があるとエラーにする） | スクリプター／テスト | 未 | purchase-grant-spec.md §6・§10.1（`productTable`） |
 | P7 | **テストが全部終わるまで「売らない」**。番号を入れるのはテスト用の購入（§6 の T8）が終わってから。ネオンスキンセットは CosmeticService（§3 の I1）ができてから `granted = true` にする | プロデューサー | 未 | `ShopCatalog.luau:247-250`、purchase-grant-spec.md §12 #8 |
-| P8 | 返金の扱い（ZENIIパックが返金されても ZENII は引かず、記録だけ残す）を **売り始める前にタイラさんが確認する** | オーナー | 未 | purchase-grant-spec.md §12 #11・§12.1 |
+| P8 | 返金の扱い（ZENIIパックが返金されても ZENII は引かず、記録だけ残す）を **売り始める前にタイラさんが確認する** **【決定 2026-11-12】タイラさんが「記録だけ残して引かない」で承認** | オーナー | 済 | purchase-grant-spec.md §12 #11・§12.1 |
 | P9 | 購入の記録（PurchaseLog）が本番で書かれるか確かめる（Studio では `PurchaseLog_studio` に書く） | テスト | 未（コードは済） | `MonetizationService.luau:219-229`、`src/shared/PurchaseLog.luau` |
 | P10 | 返金をくり返す悪用があったときに使う「管理者コマンド」はまだ無い（仕様では「見つかったときだけ手で引く」）。公開に必要かを決める | プロデューサー | 要確認 | purchase-grant-spec.md §12.1、economy-and-shop.md §8.2 #11（`src/` に管理者コマンドは無い） |
 
@@ -93,7 +93,7 @@
 | I2 | スキンの見た目の決まり（透明にしない、Reflectance を使わない、飾りは本体からはみ出さない）を確かめるテスト（`CosmeticDefs`）を作る | スクリプター／監査 | 未 | economy-and-shop.md §6、game-spec.md §13 #4 |
 | I3 | **着地エフェクトを実際に出す処理が無い。** ショップでは 500〜1,500 ZENII で売っているが、買っても何も出ない | スクリプター | 未 | `src/client/EffectsController.luau`（装備を読む処理が無い） |
 | I4 | **エモートが無い**（ボタン・ホイール・`PlayEmote`）。ショップでは 400〜1,000 ZENII で売っていて、買うと「所持（エモートで使えます）」と出るが、使う方法が無い。アニメーションも未制作 | スクリプター／オーナー（アニメーション） | 未 | `src/client/ShopController.luau:772-773`、tutorial-spec.md §1、economy-and-shop.md §8.2 #9 |
-| I5 | I1・I3・I4 ができるまで、**それらをショップで売ったまま公開するか**、ショップから隠すかを決める（ZENII を払ったのに何も起きない、という状態になるため） | プロデューサー／オーナー | 要確認 | 上の3行 |
+| I5 | I1・I3・I4 ができるまで、**それらをショップで売ったまま公開するか**、ショップから隠すかを決める（ZENII を払ったのに何も起きない、という状態になるため） **【決定 2026-11-12】効果がまだない物は、効果ができるまでショップから隠す。スキンを付ける処理（CosmeticService）は公開前に必ず作る。順番は遊び方表示→画像をつなぐ→スキンを付ける処理** | プロデューサー／オーナー | 未（隠すと決定） | 上の3行 |
 | I6 | **遊び方表示（TutorialService ほか）を作る。** カード5枚、プレイ中のヒント、「あそびかた」ボタン。画像4枚（btn_help ほか）はもうある | スクリプター | 未 | tutorial-spec.md §12・§15（`src/` に Tutorial の付くファイルが無い） |
 | I7 | I6 で保存データに `tutorialDone` を足すと、今あるテストが2つ落ちる。一緒に直す（`tests/purchase_spec.luau:747`、`tests/save_queue_spec.luau` の SAMPLE）。保存データの版は 4 のまま | スクリプター | 未 | tutorial-spec.md §13.1 |
 | I8 | 効果音・BGM が無い（コードに音の処理が無い）。自作か、Roblox で使ってよい音源かを決める | オーナー | 未 | game-spec.md §12 #14 |
