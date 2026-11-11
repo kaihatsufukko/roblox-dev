@@ -231,6 +231,7 @@ require("./data_spec")()
 require("./pass_bonus_spec")()
 require("./shop_spec")()
 require("./movement_spec")()
+require("./save_queue_spec")()
 
 print("")
 print(`Results: {Harness.passed} passed, {Harness.failed} failed`)

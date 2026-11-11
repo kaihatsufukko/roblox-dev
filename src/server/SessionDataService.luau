@@ -140,14 +140,13 @@ function SessionDataService.applyPurchase(player: Player, entry: ShopCatalog.Sho
 	return balance
 end
 
--- 装備を反映する。プロフィールが使えないときは false
-function SessionDataService.applyEquip(player: Player, entry: ShopCatalog.ShopEntry, equip: boolean): boolean
+-- 装備を反映する。プロフィールが使えないときは false。2つ目は保存データが変わったか（変わっていなければ保存不要）
+function SessionDataService.applyEquip(player: Player, entry: ShopCatalog.ShopEntry, equip: boolean): (boolean, boolean)
 	local profile = SessionDataService.get(player)
 	if not profile then
-		return false
+		return false, false
 	end
-	ShopLogic.applyEquip(profile, entry, equip)
-	return true
+	return true, ShopLogic.applyEquip(profile, entry, equip)
 end
 
 -- applyBoostPurchase の取り消し（保存に失敗したとき）

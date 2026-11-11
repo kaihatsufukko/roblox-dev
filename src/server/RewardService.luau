@@ -175,7 +175,7 @@ function RewardService.grant(summary: RoundSummary)
 				balance = after.zenii
 			end
 		end
-		task.spawn(DataService.saveNow, p.player) -- §3 Results: 付与と保存
+		DataService.markDirty(p.player) -- §3 Results: 付与と保存（FlushInterval 秒以内にまとめて保存）
 		if onGranted then
 			task.spawn(onGranted, p.player)
 		end

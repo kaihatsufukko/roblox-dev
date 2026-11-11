@@ -8,8 +8,11 @@
 --   - 読み込みに失敗したプレイヤーは、セッション中ずっと保存しない（空のデータで本物を上書きしないため）。報酬・購入も止める
 --   - 書き込みは UpdateAsync。自分のロック＆読み込み後だれも書いていない（saveCount が同じ）ときだけ書く
 --     → ロックを失った／ほかのサーバーが書いたら、以後このサーバーでは保存しない（古いデータで上書きしない）
---   - 退出時（ロックを外す）、AutoSaveInterval ごと、ラウンドの報酬付与後に保存
---   - game:BindToClose で全員分を保存し、終わるまで待つ（上限 CloseTimeout 秒）
+--   - データが変わったら markDirty で印を付けるだけ。FlushInterval 秒に1回、印の付いた人をまとめて順番待ちに入れ、
+--     SaveWorkers 人分ずつ保存する（SaveQueueLogic）。同じ物の再装備など変わっていなければ印も付けない
+--   - 退出時（ロックを外す）の保存は順番待ちの先頭に入れる。AutoSaveInterval ごとに全員を順番待ちに入れる（ロックの更新）
+--   - saveNow はすぐ保存（Robux の購入 ProcessReceipt 用）
+--   - game:BindToClose で全員分をロックを外して保存し（印の付いたデータも含む）、終わるまで待つ（上限 CloseTimeout 秒）
 --   - Studio で DataStore が使えない（API アクセス無効・未公開）ときはメモリだけで動く（保存しない）
 --   - Studio で DataStore が使えるときは、本番とは別の DataStore（StoreName .. "_studio"）を使う
 
@@ -23,6 +26,7 @@ local Shared = ReplicatedStorage:WaitForChild("Shared")
 local DataLogic = require(Shared:WaitForChild("DataLogic"))
 local GameConfig = require(Shared:WaitForChild("GameConfig"))
 local ProfileLogic = require(Shared:WaitForChild("ProfileLogic"))
+local SaveQueueLogic = require(Shared:WaitForChild("SaveQueueLogic"))
 
 local SessionDataService = require(script.Parent.SessionDataService)
 
@@ -33,11 +37,13 @@ local cfg = GameConfig.Data
 type Mode = "Detecting" | "DataStore" | "Memory"
 
 type PlayerState = {
+	player: Player,
 	userId: number,
 	profile: ProfileLogic.Profile?,
 	status: DataLogic.Status,
 	saveCount: number, -- 最後に読み書きしたときの saveCount
 	saving: boolean,
+	releasing: boolean, -- ロックを外す保存を順番待ちに入れて、まだ終わっていない
 }
 
 local mode: Mode = "Detecting"
@@ -49,6 +55,8 @@ local jobId = if game.JobId ~= "" then game.JobId else "studio-" .. HttpService:
 local states: { [Player]: PlayerState } = {}
 -- 退出後、保存が終わるまでの状態（同じ人がすぐ戻ってきたとき、保存が終わるまで読み込みを待つため）
 local leaving: { [number]: PlayerState } = {}
+-- まとめ保存の印と順番待ち（キーは PlayerState）
+local scheduler = SaveQueueLogic.new(cfg.FlushInterval)
 
 local function keyOf(userId: number): string
 	return cfg.KeyPrefix .. tostring(userId)
@@ -124,6 +132,8 @@ local function saveState(player: Player, state: PlayerState, release: boolean): 
 		return false
 	end
 	state.saving = true
+	-- 書く直前に印を消す（書いている間に変わったら、また印が付いて次のまとめで書く）
+	SaveQueueLogic.clearDirty(scheduler, state)
 	local profile = state.profile :: ProfileLogic.Profile
 	local saved = false
 	local attempt = 0
@@ -155,15 +165,66 @@ local function saveState(player: Player, state: PlayerState, release: boolean): 
 	end
 	if saved and release then
 		setStatus(player, state, "Released")
+	elseif not saved and DataLogic.canSave(state.status) then
+		SaveQueueLogic.markDirty(scheduler, state) -- 書けなかった: 次のまとめでもう一度
 	end
 	state.saving = false
 	return saved
 end
 
+-- ロックを外す保存を順番待ちの先頭に入れて（まとめ保存より先に行う）、終わるまで待つ
+local function releaseAndWait(state: PlayerState)
+	if mode ~= "DataStore" or not DataLogic.canSave(state.status) then
+		return
+	end
+	state.releasing = true
+	SaveQueueLogic.pushRelease(scheduler, state)
+	while state.releasing do
+		task.wait(0.1)
+	end
+end
+
+-- 順番待ちの保存を1つ行う
+local function runJob(job: SaveQueueLogic.Job)
+	local state = job.key :: PlayerState
+	if job.kind == "release" then
+		saveState(state.player, state, true)
+		state.releasing = false
+	elseif not closing and not state.releasing and states[state.player] == state then
+		-- サーバー終了中のまとめ保存は捨てる（onClose がロックを外す保存で最新のデータを書く）
+		saveState(state.player, state, false)
+	end
+end
+
+local function saveWorker()
+	while true do
+		local job = SaveQueueLogic.pop(scheduler)
+		if job then
+			local ok, err = pcall(runJob, job)
+			if not ok then
+				warn(`[DataService] 保存の処理でエラー: {err}`)
+				local state = job.key :: PlayerState
+				state.saving = false
+				state.releasing = false
+			end
+		else
+			task.wait(0.1)
+		end
+	end
+end
+
 local function load(player: Player)
 	local userId = player.UserId
 	SessionDataService.beginLoading(player)
-	local state: PlayerState = { userId = userId, profile = nil, status = "Loading", saveCount = 0, saving = false }
+	local state: PlayerState = {
+		player = player,
+		userId = userId,
+		profile = nil,
+		status = "Loading",
+		saveCount = 0,
+		saving = false,
+		releasing = false,
+	}
 	states[player] = state
 
 	waitForMode()
@@ -197,7 +258,8 @@ local function load(player: Player)
 			if player.Parent ~= Players then
 				-- 読み込み中に退出していた: 取ったロックをすぐ外す（PlayerRemoving はもう終わっている）
 				leaving[userId] = state
-				saveState(player, state, true)
+				releaseAndWait(state)
+				SaveQueueLogic.forget(scheduler, state)
 				if leaving[userId] == state then
 					leaving[userId] = nil
 				end
@@ -246,7 +308,8 @@ local function onPlayerRemoving(player: Player)
 		return
 	end
 	leaving[state.userId] = state
-	saveState(player, state, true)
+	releaseAndWait(state)
+	SaveQueueLogic.forget(scheduler, state)
 	if leaving[state.userId] == state then
 		leaving[state.userId] = nil
 	end
@@ -259,9 +322,11 @@ local function onClose()
 	if mode ~= "DataStore" then
 		return
 	end
+	-- 順番待ちを使わず全員分を同時に、ロックを外して保存する（印の付いたデータもここで書かれる）。
+	-- 退出処理で順番待ちに入っている人（releasing）はそちらで書く
 	local pending = 0
 	for player, state in states do
-		if DataLogic.canSave(state.status) then
+		if DataLogic.canSave(state.status) and not state.releasing then
 			pending += 1
 			task.spawn(function()
 				saveState(player, state, true)
@@ -274,7 +339,7 @@ local function onClose()
 	while os.clock() < deadline do
 		local busy = pending > 0
 		for _, state in states do
-			if state.saving then
+			if state.saving or state.releasing then
 				busy = true
 			end
 		end
@@ -285,7 +350,15 @@ local function onClose()
 	end
 end
 
--- 今すぐ保存（ラウンドの報酬付与後・ProcessReceipt 用）。保存できなかったら false
+-- データが変わった印を付ける（FlushInterval 秒ごとのまとめ保存で書く）。変わっていないときは呼ばないこと
+function DataService.markDirty(player: Player)
+	local state = states[player]
+	if state and mode == "DataStore" and DataLogic.canSave(state.status) and not state.releasing then
+		SaveQueueLogic.markDirty(scheduler, state)
+	end
+end
+
+-- 今すぐ保存（Robux の購入 ProcessReceipt 用。結果を待って PurchaseGranted を返すため）。保存できなかったら false
 function DataService.saveNow(player: Player): boolean
 	local state = states[player]
 	if not state or player.Parent ~= Players then
@@ -314,7 +387,22 @@ function DataService.start()
 	Players.PlayerRemoving:Connect(onPlayerRemoving)
 	game:BindToClose(onClose)
 
-	-- 定期オートセーブ
+	-- 順番待ちの保存を行う（SaveWorkers 人分ずつ。退出時の保存は先頭に入っている）
+	for _ = 1, cfg.SaveWorkers do
+		task.spawn(saveWorker)
+	end
+
+	-- まとめ保存: 印の付いた人を FlushInterval 秒に1回、順番待ちに入れる
+	task.spawn(function()
+		while not closing do
+			task.wait(1)
+			if not closing and mode == "DataStore" then
+				SaveQueueLogic.tick(scheduler, os.clock())
+			end
+		end
+	end)
+
+	-- 定期オートセーブ（変わっていなくても書いてロックの時刻を更新する）
 	task.spawn(function()
 		while not closing do
 			task.wait(cfg.AutoSaveInterval)
@@ -323,7 +411,7 @@ function DataService.start()
 			end
 			for player, state in states do
 				if DataLogic.canSave(state.status) and player.Parent == Players then
-					task.spawn(saveState, player, state, false)
+					SaveQueueLogic.pushFlush(scheduler, state)
 				end
 			end
 		end

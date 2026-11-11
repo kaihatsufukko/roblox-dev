@@ -177,6 +177,19 @@ return function()
 		apply("title_slugger", true)
 		check("landing/title", p.equippedLanding == "land_confetti" and p.equippedTitle == "title_slugger")
 
+		-- 変わったかどうか（変わっていなければ保存の印を付けない）
+		local function changed(id: string, equip: boolean): boolean
+			return ShopLogic.applyEquip(p, ShopCatalog.get(id) :: any, equip)
+		end
+		check("re-equip landing -> unchanged", not changed("land_confetti", true))
+		check("re-equip title -> unchanged", not changed("title_slugger", true))
+		check("equip skin -> changed", changed("skin_ball_melon", true))
+		check("re-equip skin -> unchanged", not changed("skin_ball_melon", true))
+		check("unequip other skin -> unchanged", not changed("skin_ball_neon", false))
+		check("unequip skin -> changed", changed("skin_ball_melon", false))
+		check("unequip again -> unchanged", not changed("skin_ball_melon", false))
+		check("switch landing -> changed", changed("land_dust", true) and p.equippedLanding == "land_dust")
+
 		-- 保存データに所持していない／カタログに無い装備があっても、標準に戻して扱う
 		local q = ProfileLogic.new()
 		q.equippedSkins = { Ball = "skin_ball_planet", Crate = "skin_ball_melon", Barrel = "gone" }

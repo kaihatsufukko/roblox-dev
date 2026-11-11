@@ -119,20 +119,35 @@ function ShopLogic.canEquip(
 	return true, "ok", entry
 end
 
--- 装備を反映する（canEquip が ok のものだけ渡す）
-function ShopLogic.applyEquip(profile: ProfileLogic.Profile, entry: ShopCatalog.ShopEntry, equip: boolean)
+-- 装備を反映する（canEquip が ok のものだけ渡す）。保存データが変わったら true（同じ物の再装備などは false = 保存不要）
+function ShopLogic.applyEquip(profile: ProfileLogic.Profile, entry: ShopCatalog.ShopEntry, equip: boolean): boolean
 	if entry.category == "Skin" then
 		local target = entry.targetItemId :: string
 		if equip then
+			if profile.equippedSkins[target] == entry.id then
+				return false
+			end
 			profile.equippedSkins[target] = entry.id
+			return true
 		elseif profile.equippedSkins[target] == entry.id then
 			profile.equippedSkins[target] = nil
+			return true
 		end
+		return false
 	elseif entry.category == "Landing" then
+		if profile.equippedLanding == entry.id then
+			return false
+		end
 		profile.equippedLanding = entry.id
+		return true
 	elseif entry.category == "Title" then
+		if profile.equippedTitle == entry.id then
+			return false
+		end
 		profile.equippedTitle = entry.id
+		return true
 	end
+	return false
 end
 
 -- 今の装備（保存データの値のうち、カタログにあって所持しているものだけ。それ以外は標準に戻す）

@@ -12,8 +12,9 @@
 --     サーバーの ShopCatalog と保存データだけで決める（ui-spec.md §2.7、game-spec.md §11）
 --   - どの Remote も最初に RemoteGuard.allow でレート制限。超えたら { ok = false, code = "rate_limited" }
 --   - Countdown / Playing 中は断る（phase）。データが使えない（読み込み中・失敗）ときも断る（data_loading / data_failed）
---   - 1人の購入・装備は1つずつ（busy）
---   - DataStore は待たない。保存は task.spawn(DataService.saveNow)
+--   - 1人の購入・装備は1つずつ（busy）。処理の途中でエラーが出ても guarded が busy を外す
+--   - DataStore は待たない。変わったら DataService.markDirty で印を付けるだけ（FlushInterval 秒ごとにまとめて保存）。
+--     同じ物の再装備など変わっていなければ印も付けない
 --   - Robux 商品は購入画面を出すだけ。付与は MonetizationService（ProcessReceipt / PromptGamePassPurchaseFinished）
 
 local MarketplaceService = game:GetService("MarketplaceService")
@@ -68,7 +69,13 @@ local function guarded(name: string, handler: (Player, ...any) -> Reply?): (Play
 		if not RemoteGuard.allow(player, name, (limits :: any)[name]) then
 			return if name == "ShopGetState" then nil else fail("rate_limited")
 		end
+		local wasBusy = busy[player] == true
 		local ok, result = pcall(handler, player, ...)
+		if not wasBusy then
+			-- このハンドラーの前に busy でなかったなら、途中でエラーが出ても必ず外す
+			-- （"busy" で断った呼び出しは、処理中の別の呼び出しの busy を外さない）
+			busy[player] = nil
+		end
 		if not ok then
 			warn(`[ShopService] {name} でエラー {player.UserId}: {result}`)
 			return if name == "ShopGetState" then nil else fail("bad_request")
@@ -101,7 +108,7 @@ local function onPurchase(player: Player, itemId: any): Reply
 			reply = fail(ShopLogic.dataCode(SessionDataService.status(player)))
 		else
 			ShopService.pushProfile(player, "purchase")
-			task.spawn(DataService.saveNow, player)
+			DataService.markDirty(player)
 			reply = { ok = true, code = "ok", itemId = entry.id, balance = balance }
 		end
 	else
@@ -133,9 +140,15 @@ local function onEquip(player: Player, itemId: any, equip: any): Reply
 	local wantEquip = equip ~= false
 	local ok, code, entry = ShopLogic.canEquip(profile, itemId, wantEquip)
 	local reply: Reply
-	if ok and entry and SessionDataService.applyEquip(player, entry, wantEquip) then
+	local applied, changed = false, false
+	if ok and entry then
+		applied, changed = SessionDataService.applyEquip(player, entry, wantEquip)
+	end
+	if ok and entry and applied then
 		ShopService.pushProfile(player, "equip")
-		task.spawn(DataService.saveNow, player)
+		if changed then
+			DataService.markDirty(player)
+		end
 		reply = { ok = true, code = "ok", itemId = entry.id, equipped = ShopLogic.equippedState(profile) }
 	else
 		reply = fail(if ok then ShopLogic.dataCode(SessionDataService.status(player)) else code, { itemId = itemId })

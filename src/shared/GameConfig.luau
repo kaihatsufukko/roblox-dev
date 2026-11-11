@@ -238,7 +238,11 @@ GameConfig.Data = {
 	MaxAttempts = 5, -- 読み込み・書き込みの最大試行回数
 	RetryBaseDelay = 1, -- 1回目の失敗後の待ち（秒）。以後 2倍ずつ
 	RetryMaxDelay = 8, -- 待ちの上限（秒）
-	AutoSaveInterval = 120, -- 定期オートセーブ（秒）
+	AutoSaveInterval = 120, -- 定期オートセーブ（秒）。変わっていなくても書く（ロックの時刻を更新するため）
+	-- 購入・装備・報酬などでデータが変わったら印（dirty）を付けるだけにして、FlushInterval 秒に1回まとめて保存する
+	-- （1人あたり FlushInterval 秒に1回まで）。Robux の購入（ProcessReceipt）だけはすぐ保存する
+	FlushInterval = 8,
+	SaveWorkers = 4, -- 順番待ちの保存を同時に何人分まで行うか（退出時の保存は順番待ちの先頭に入る）
 	SessionLockTimeout = 300, -- 他サーバーのロックがこの秒数更新されていなければ古いとみなして引き継ぐ
 	-- MaxAttempts 回やってもほかのサーバーのロックが残っていたら、裏で LockWaitInterval 秒ごとに読み込みを続ける
 	-- （その間 DataStatus = "WaitingLock"。報酬・購入は止める）。LockWaitMax 秒たっても取れなければ Failed

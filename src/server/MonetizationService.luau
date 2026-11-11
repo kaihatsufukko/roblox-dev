@@ -57,7 +57,7 @@ local function settlePassBonus(player: Player, state: MonetizationLogic.PassStat
 		print(`[MonetizationService] 2倍パスの差額を付与 {player.UserId}: {granted}`)
 	end
 	if changed and save then
-		task.spawn(DataService.saveNow, player)
+		DataService.markDirty(player) -- まとめ保存で書く
 	end
 end
 
