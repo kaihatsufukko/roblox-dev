@@ -8,6 +8,7 @@ local MonetizationLogic = require("../src/shared/MonetizationLogic")
 local ProfileLogic = require("../src/shared/ProfileLogic")
 local RankLogic = require("../src/shared/RankLogic")
 local RewardLogic = require("../src/shared/RewardLogic")
+local TutorialLogic = require("../src/shared/TutorialLogic")
 
 local JOB = "job-A"
 local OTHER = "job-B"
@@ -500,11 +501,21 @@ return function()
 		-- T4: 既にある値は roundsPlayed が多くても上書きしない
 		eq("T4 tutorialDone 1 stays 1", DataLogic.mergeDefaults({ roundsPlayed = 50, tutorialDone = 1 }).tutorialDone, 1)
 		eq("T4 tutorialDone 0 stays 0", DataLogic.mergeDefaults({ roundsPlayed = 50, tutorialDone = 0 }).tutorialDone, 0)
-		-- T5: 将来の値は壊れたデータにせず Parts に丸める
+		-- T5: 将来の値は壊れたデータにせず、保存データには丸めずに残す（使うところで丸める。監査 2026-11-12）
 		check("T5 tutorialDone 7 は検証を通る", (DataLogic.validateProfile({ tutorialDone = 7 })))
-		eq("T5 tutorialDone 7 -> Parts", DataLogic.mergeDefaults({ tutorialDone = 7 }).tutorialDone, parts)
+		eq("T5 tutorialDone 7 は 7 のまま", DataLogic.mergeDefaults({ tutorialDone = 7 }).tutorialDone, 7)
 		local load = DataLogic.decideLoad({ profile = { version = 4, tutorialDone = 7 }, saveCount = 1 }, JOB, NOW)
-		check("T5 decideLoad ok（corrupt にしない）", load.ok and (load.record :: any).profile.tutorialDone == parts)
+		check("T5 decideLoad ok（corrupt にしない・7 のまま）", load.ok and (load.record :: any).profile.tutorialDone == 7)
+		-- 版の行き来: 将来のサーバーが 3 を書いた -> 今のサーバーで読んで保存 -> 3 のまま
+		local future = DataLogic.mergeDefaults({ version = 4, roundsPlayed = 9, tutorialDone = parts + 1 })
+		local saved = roundTrip(DataLogic.copyProfile(future))
+		eq("Parts+1 は保存しても Parts+1", saved.tutorialDone, parts + 1)
+		eq("Parts+1 を読み直しても Parts+1", DataLogic.mergeDefaults(saved).tutorialDone, parts + 1)
+		-- 今のサーバーの「見た」で減らさない（applyDone は今より大きいときだけ）
+		eq("Parts+1 に stage Parts を送っても変えない", TutorialLogic.applyDone(future.tutorialDone, parts), nil)
+		-- 使うときは丸める: 自動表示では「全部見た」扱い
+		eq("Parts+1 の autoPart -> nil", TutorialLogic.autoPart("Loaded", math.min(future.tutorialDone, parts)), nil)
+		eq("丸めなくても autoPart -> nil", TutorialLogic.autoPart("Loaded", future.tutorialDone), nil)
 		-- T6: おかしな型・値は読み込み失敗
 		local function reason(raw: any): string?
 			local _, why = DataLogic.validateProfile(raw)

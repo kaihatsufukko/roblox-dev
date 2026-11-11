@@ -359,12 +359,20 @@ function UiUtil.isTouch(): boolean
 end
 
 -- 今の操作の種類 "Pc" / "Touch" / "Gamepad"（最後の入力で決める。docs/tutorial-spec.md §5.1。判定は TutorialLogic）
+-- 表にない入力の種類（Focus・TextInput・None など）のときは、前に表にある種類から決まった結果を使う
+local lastKnownInputKind: string? = nil
 function UiUtil.inputKind(): string
+	local name = UserInputService:GetLastInputType().Name
+	local known = TutorialLogic.knownInputKind(name)
+	if known then
+		lastKnownInputKind = known
+	end
 	return TutorialLogic.inputKind(
-		UserInputService:GetLastInputType().Name,
+		name,
 		UserInputService.TouchEnabled,
 		UserInputService.KeyboardEnabled,
-		UserInputService.GamepadEnabled
+		UserInputService.GamepadEnabled,
+		lastKnownInputKind
 	)
 end
 

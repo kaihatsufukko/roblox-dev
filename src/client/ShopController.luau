@@ -16,11 +16,11 @@ local Workspace = game:GetService("Workspace")
 local Shared = ReplicatedStorage:WaitForChild("Shared")
 local GameConfig = require(Shared:WaitForChild("GameConfig"))
 local ShopCatalog = require(Shared:WaitForChild("ShopCatalog"))
+local ShopLayout = require(Shared:WaitForChild("ShopLayout"))
 local ShopLogic = require(Shared:WaitForChild("ShopLogic"))
 local ThrowConfig = require(Shared:WaitForChild("ThrowConfig"))
-local UiFormat = require(Shared:WaitForChild("UiFormat"))
-
 local UiAssets = require(Shared:WaitForChild("UiAssets"))
+local UiFormat = require(Shared:WaitForChild("UiFormat"))
 
 local ShopState = require(script.Parent.ShopState)
 local UiUtil = require(script.Parent.UiUtil)
@@ -56,6 +56,9 @@ local processingId: string? = nil
 local robuxWaiting: { key: string, token: number }? = nil
 local requestToken = 0
 local timerLabels: { TextLabel } = {} -- ブーストの残り時間（1秒ごとに更新）
+-- 一覧のグリッドごとの枚数・一番高いカード（カードを足すたびにセルとグリッドの高さを計算し直す。ShopLayout）
+type GridInfo = { layout: UIGridLayout, cols: number, count: number, cellHeight: number }
+local gridInfo: { [Instance]: GridInfo } = {}
 local lastZenii: number? = nil
 local dialogConfirm: TextButton? = nil
 local dialogEntry: ShopCatalog.ShopEntry? = nil
@@ -499,6 +502,20 @@ local function preview(parent: Instance, text: string, size: UDim2, order: numbe
 	return f
 end
 
+-- カードを1枚足したグリッドのセルの高さ（そのグリッドで一番高いカード）とグリッドの高さを決め直す。
+-- parts = カードの中に縦に並べた物の高さ
+local function fitGrid(grid: Instance, parts: { number })
+	local info = gridInfo[grid]
+	if info == nil then
+		return
+	end
+	info.count += 1
+	info.cellHeight = math.max(info.cellHeight, ShopLayout.cardHeight(parts))
+	info.layout.CellSize = UDim2.new(1 / info.cols, -ShopLayout.CellGap, 0, info.cellHeight)
+	local g = grid :: GuiObject
+	g.Size = UDim2.new(1, 0, 0, ShopLayout.gridHeight(info.count, info.cols, info.cellHeight))
+end
+
 -- カード（枠の画像 frame_card_9slice があれば ImageButton の 9スライス、無ければ白い角丸）
 local function cardBase(parent: Instance, name: string, order: number, isSelected: boolean): GuiButton
 	local card: GuiButton
@@ -522,10 +539,10 @@ local function cardBase(parent: Instance, name: string, order: number, isSelecte
 	card.Selectable = true
 	card.Parent = parent
 	UiUtil.corner(card, 12)
-	UiUtil.padding(card, 8)
+	UiUtil.padding(card, ShopLayout.CardPadding)
 	local list = Instance.new("UIListLayout")
 	list.SortOrder = Enum.SortOrder.LayoutOrder
-	list.Padding = UDim.new(0, 4)
+	list.Padding = UDim.new(0, ShopLayout.CardGap)
 	list.Parent = card
 	if isSelected then
 		UiUtil.stroke(card, C.Accent, 3)
@@ -533,7 +550,7 @@ local function cardBase(parent: Instance, name: string, order: number, isSelecte
 	return card
 end
 
-local function priceRow(parent: Instance, entry: ShopCatalog.ShopEntry, short: boolean, order: number)
+local function priceRow(parent: Instance, entry: ShopCatalog.ShopEntry, short: boolean, order: number): Frame
 	local f, amount = UiUtil.coinAmount("Price", parent, textSize(26, 24), if short then C.Short else C.Ink)
 	f.LayoutOrder = order
 	if entry.pass ~= nil then
@@ -541,10 +558,11 @@ local function priceRow(parent: Instance, entry: ShopCatalog.ShopEntry, short: b
 		local product = ShopCatalog.getRobux(entry.pass)
 		amount.Text = if product then product.displayName else "限定"
 		amount.Font = UiUtil.Font
-		return
+		return f
 	end
 	amount.Text = if entry.priceCoins > 0 then UiFormat.number(entry.priceCoins) else "無料"
 	amount.Font = if entry.priceCoins > 0 then UiUtil.NumberFont else UiUtil.Font
+	return f
 end
 
 local function itemCard(parent: Instance, entry: ShopCatalog.ShopEntry, order: number)
@@ -561,20 +579,27 @@ local function itemCard(parent: Instance, entry: ShopCatalog.ShopEntry, order: n
 			UiUtil.stroke(card, C.Outline, 2, 0.2)
 		end
 	end
+	-- 中身の高さ（カードの高さの計算用。ShopLayout.cardHeight）
+	local parts: { number } = {}
 	if entry.rarity then
-		tag(card, ShopCatalog.RarityLabel[entry.rarity], Color3.fromRGB(240, 240, 248), C.Ink, 1)
+		table.insert(parts, tag(card, ShopCatalog.RarityLabel[entry.rarity], Color3.fromRGB(240, 240, 248), C.Ink, 1).Size.Y.Offset)
 	end
 	local itemName = if entry.targetItemId then (ThrowConfig.getItem(entry.targetItemId) :: any).displayName else ""
-	preview(card, itemName, UDim2.new(1, 0, 0.4, 0), 2, entry.targetItemId)
+	local previewH = ShopLayout.previewHeight(layout)
+	preview(card, itemName, UDim2.new(1, 0, 0, previewH), 2, entry.targetItemId)
+	table.insert(parts, previewH)
 	local name = UiUtil.inkLabel("Name", card, entry.displayName, textSize(22, 21), UDim2.new(1, 0, 0, 26))
 	name.TextTruncate = Enum.TextTruncate.AtEnd
 	name.TextXAlignment = Enum.TextXAlignment.Left
 	name.LayoutOrder = 3
-	priceRow(card, entry, state == "Short", 4)
+	table.insert(parts, name.Size.Y.Offset)
+	table.insert(parts, priceRow(card, entry, state == "Short", 4).Size.Y.Offset)
 	local stateRow = Instance.new("Frame")
 	stateRow.Name = "State"
 	stateRow.BackgroundTransparency = 1
 	stateRow.Size = UDim2.new(1, 0, 0, 28)
+	table.insert(parts, stateRow.Size.Y.Offset)
+	fitGrid(parent, parts)
 	stateRow.LayoutOrder = 5
 	stateRow.Parent = card
 	local sl = Instance.new("UIListLayout")
@@ -615,34 +640,42 @@ local function robuxCard(parent: Instance, product: ShopCatalog.RobuxProduct, or
 		UiUtil.stroke(card, C.Outline, 2, 0.2)
 	end
 	local ui = robuxUi(product)
+	local parts: { number } = {} -- 中身の高さ（ShopLayout.cardHeight）
 	local name = UiUtil.inkLabel("Name", card, product.displayName, textSize(22, 21), UDim2.new(1, 0, 0, 26))
 	name.TextTruncate = Enum.TextTruncate.AtEnd
 	name.TextXAlignment = Enum.TextXAlignment.Left
 	name.LayoutOrder = 1
+	table.insert(parts, name.Size.Y.Offset)
 	if product.zenii then
 		local f, amount = UiUtil.coinAmount("Amount", card, textSize(26, 24))
 		f.LayoutOrder = 2
 		amount.Text = UiFormat.number(product.zenii)
+		table.insert(parts, f.Size.Y.Offset)
 	end
 	local price = UiUtil.inkLabel("Price", card, UiFormat.robux(product.priceRobux), textSize(26, 24), UDim2.new(1, 0, 0, 30))
 	price.TextXAlignment = Enum.TextXAlignment.Left
 	price.LayoutOrder = 3
+	table.insert(parts, price.Size.Y.Offset)
 	if ui.timer then
 		local t = UiUtil.inkLabel("Timer", card, `残り {UiFormat.duration(boostRemaining())}`, 21, UDim2.new(1, 0, 0, 26))
 		t.TextXAlignment = Enum.TextXAlignment.Left
 		t.LayoutOrder = 4
 		UiUtil.leadingIcon(t, "icon_timer", 22)
 		table.insert(timerLabels, t)
+		table.insert(parts, t.Size.Y.Offset)
 	end
 	local text = ui.tag or (if ui.button and not ui.enabled then ui.button else nil)
 	if text then
 		local isLimited = text == "限定"
 		local tg = tag(card, text, if isLimited then C.Limited elseif text == "準備中" then C.Disabled else C.CardBg, if isLimited then C.Text else C.Ink, 5)
+		table.insert(parts, tg.Size.Y.Offset)
 		if text == "購入済み（ずっと有効）" then
 			tg.Text = "購入済み"
 			UiUtil.icon("icon_check", card, UDim2.fromOffset(24, 24), nil, C.Equip).LayoutOrder = 6
+			table.insert(parts, 24)
 		end
 	end
+	fitGrid(parent, parts)
 	card.Activated:Connect(function()
 		select({ kind = "robux", product = product })
 	end)
@@ -655,21 +688,20 @@ local function section(order: number, title: string, cols: number, iconName: str
 	if iconName then
 		UiUtil.leadingIcon(header, iconName, 30) -- スキンタブの小見出しの物の絵（画像があるときだけ）
 	end
+	-- セルの高さとグリッドの高さは、カードを足すたびに中身から計算する（fitGrid / ShopLayout）。
+	-- 幅から高さを決める UIAspectRatioConstraint と AutomaticSize は使わない（狭い画面で中身が下の行に重なっていた）
 	local grid = Instance.new("Frame")
 	grid.Name = `Grid{order}`
 	grid.BackgroundTransparency = 1
 	grid.Size = UDim2.new(1, 0, 0, 0)
-	grid.AutomaticSize = Enum.AutomaticSize.Y
 	grid.LayoutOrder = order * 2 + 1
 	grid.Parent = listFrame
 	local g = Instance.new("UIGridLayout")
-	g.CellSize = UDim2.new(1 / cols, -8, 0, 0)
-	g.CellPadding = UDim2.fromOffset(8, 8)
+	g.CellSize = UDim2.new(1 / cols, -ShopLayout.CellGap, 0, 0)
+	g.CellPadding = UDim2.fromOffset(ShopLayout.CellGap, ShopLayout.CellGap)
 	g.SortOrder = Enum.SortOrder.LayoutOrder
 	g.Parent = grid
-	local aspect = Instance.new("UIAspectRatioConstraint")
-	aspect.AspectRatio = 0.78 -- 幅:高さ（仮）
-	aspect.Parent = g
+	gridInfo[grid] = { layout = g, cols = cols, count = 0, cellHeight = 0 }
 	return grid
 end
 
@@ -689,6 +721,7 @@ local function renderList()
 		end
 	end
 	table.clear(timerLabels)
+	table.clear(gridInfo)
 	local cols = if layout == "Compact" then 3 else 4
 	local neonSet = ShopCatalog.getRobux("neon_set") :: ShopCatalog.RobuxProduct
 	if currentTab == "Skin" then

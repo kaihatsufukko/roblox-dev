@@ -102,6 +102,10 @@ return function()
 		check("T28 WeakChargeAlpha < GoodChargeAlpha <= 1", t.WeakChargeAlpha < t.GoodChargeAlpha and t.GoodChargeAlpha <= 1)
 		check("T28 HintSeconds < HintGap", t.HintSeconds < t.HintGap)
 		check("T28 StudioAutoShow is boolean", type(t.StudioAutoShow) == "boolean")
+		check(
+			"ResendSeconds はレート制限の間隔より長い",
+			type(t.ResendSeconds) == "number" and t.ResendSeconds > 1 / GameConfig.RateLimits.TutorialDone + 0.1
+		)
 		check("T28 RateLimits.TutorialDone > 0", type(GameConfig.RateLimits.TutorialDone) == "number" and GameConfig.RateLimits.TutorialDone > 0)
 	end
 end

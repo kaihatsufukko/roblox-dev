@@ -129,15 +129,23 @@ return function()
 		eq("T9 Loaded+0 -> A", TutorialLogic.autoPart("Loaded", 0), "A")
 		eq("T9 Loaded+1 -> B", TutorialLogic.autoPart("Loaded", 1), "B")
 		eq("T9 Loaded+2 -> nil", TutorialLogic.autoPart("Loaded", 2), nil)
-		eq("T9 MemoryOnly+0 -> A", TutorialLogic.autoPart("MemoryOnly", 0), "A")
-		eq("T9 MemoryOnly+1 -> B", TutorialLogic.autoPart("MemoryOnly", 1), "B")
-		eq("T9 MemoryOnly+2 -> nil", TutorialLogic.autoPart("MemoryOnly", 2), nil)
+		eq("T9 MemoryOnly+0（Studio）-> A", TutorialLogic.autoPart("MemoryOnly", 0, nil, true), "A")
+		eq("T9 MemoryOnly+1（Studio）-> B", TutorialLogic.autoPart("MemoryOnly", 1, nil, true), "B")
+		eq("T9 MemoryOnly+2（Studio）-> nil", TutorialLogic.autoPart("MemoryOnly", 2, nil, true), nil)
+		-- 本番で DataStore が使えず MemoryOnly: 全員が新しいデータなので自動では出さない（監査 2026-11-12）
+		eq("本番 MemoryOnly+0 -> nil", TutorialLogic.autoPart("MemoryOnly", 0, nil, false), nil)
+		eq("本番 MemoryOnly+0（isStudio 省略）-> nil", TutorialLogic.autoPart("MemoryOnly", 0), nil)
+		eq("本番 MemoryOnly+0 StudioAutoShow=true でも nil", TutorialLogic.autoPart("MemoryOnly", 0, true, false), nil)
+		eq("本番 Loaded+0 は出す", TutorialLogic.autoPart("Loaded", 0, nil, false), "A")
+		eq("Studio MemoryOnly 属性まだ -> wait", TutorialLogic.autoPart("MemoryOnly", nil, nil, true), "wait")
+		eq("Loaded+3（将来の値）-> nil", TutorialLogic.autoPart("Loaded", 3), nil)
 		for _, st in { "WaitingLock", "Failed", "Lost", "Released" } do
 			eq(`T9 {st} -> nil`, TutorialLogic.autoPart(st, 0), nil)
 		end
 		eq("Loaded で属性がまだ -> wait", TutorialLogic.autoPart("Loaded", nil), "wait")
 		eq("おかしな値 -> nil", TutorialLogic.autoPart("Loaded", "0"), nil)
 		eq("StudioAutoShow=false: MemoryOnly -> nil", TutorialLogic.autoPart("MemoryOnly", 0, false), nil)
+		eq("StudioAutoShow=false: Studio の MemoryOnly も nil", TutorialLogic.autoPart("MemoryOnly", 0, false, true), nil)
 		eq("StudioAutoShow=false: Loaded は出す", TutorialLogic.autoPart("Loaded", 0, false), "A")
 		-- 出さないときの代わりと、ヒントを出す人（§2.4）
 		eq("fallback WaitingLock -> glow", TutorialLogic.fallbackAction("WaitingLock"), "glow")
@@ -152,6 +160,52 @@ return function()
 		eq("hintTarget Lost（不明）", TutorialLogic.hintTarget("Lost", nil), true)
 		eq("hintTarget Loading -> まだ", TutorialLogic.hintTarget("Loading", nil), nil)
 		eq("hintTarget Loaded 属性まだ -> まだ", TutorialLogic.hintTarget("Loaded", nil), nil)
+		eq("hintTarget Studio MemoryOnly+0", TutorialLogic.hintTarget("MemoryOnly", 0, true), true)
+		eq("hintTarget Studio MemoryOnly+2", TutorialLogic.hintTarget("MemoryOnly", 2, true), false)
+		eq("hintTarget Studio MemoryOnly 属性まだ -> まだ", TutorialLogic.hintTarget("MemoryOnly", nil, true), nil)
+		eq("hintTarget 本番 MemoryOnly+0 -> 出さない", TutorialLogic.hintTarget("MemoryOnly", 0, false), false)
+		eq("hintTarget 本番 MemoryOnly（isStudio 省略）-> 出さない", TutorialLogic.hintTarget("MemoryOnly", 0), false)
+		eq("hintTarget 本番 Loaded+0 は出す", TutorialLogic.hintTarget("Loaded", 0, false), true)
+	end
+
+	---------------------------------------------------------------------------
+	H.section("TutorialLogic.stageToSend（「見た」の送り直し。監査 2026-11-12）")
+	do
+		local GAP, RETRY = 1.1, 3
+		local send = TutorialLogic.stageToSend
+		eq("まだ何も見ていない -> 送らない", send(0, 0, 0, -math.huge, 0, GAP, RETRY), nil)
+		eq("見終わった -> すぐ送る", send(1, 0, 0, -math.huge, 10, GAP, RETRY), 1)
+		eq("属性が追いついた -> 送らない", send(1, 1, 1, 10, 20, GAP, RETRY), nil)
+		eq("属性が先に大きい -> 送らない", send(1, 2, 1, 10, 20, GAP, RETRY), nil)
+		-- レート制限で 2 つ目が捨てられた: 送った値は消えず、RETRY 秒後にまた送る
+		eq("1 を送った直後に 2 -> 間隔待ち", send(2, 0, 1, 10, 10.5, GAP, RETRY), nil)
+		eq("間隔が空いたら 2 を送る", send(2, 0, 1, 10, 11.2, GAP, RETRY), 2)
+		eq("2 が捨てられて属性 1 のまま -> RETRY 前は待つ", send(2, 1, 2, 11.2, 13, GAP, RETRY), nil)
+		eq("2 が捨てられて属性 1 のまま -> RETRY 後に送り直す", send(2, 1, 2, 11.2, 14.2, GAP, RETRY), 2)
+		eq("属性が 2 になったら止まる", send(2, 2, 2, 14.2, 30, GAP, RETRY), nil)
+		-- 属性が無い（データが使えない）: 最初の1回は送るが、送り直しはしない
+		eq("属性なし: 初回は送る", send(1, nil, 0, -math.huge, 5, GAP, RETRY), 1)
+		eq("属性なし: 送り直さない", send(1, nil, 1, 5, 100, GAP, RETRY), nil)
+		eq("属性なし: 新しい値は送る", send(2, nil, 1, 5, 100, GAP, RETRY), 2)
+		eq("あとで属性が付いた（追いついていない）-> 送り直す", send(2, 0, 2, 100, 104, GAP, RETRY), 2)
+		eq("属性 NaN は無い扱い", send(1, NAN, 1, 5, 100, GAP, RETRY), nil)
+		-- 送り直しの間隔はレート制限（毎秒 RateLimits.TutorialDone 回）より長い: 送り直しが自分で捨てられない
+		check("ResendSeconds > レート制限の間隔", cfg.ResendSeconds > 1 / GameConfig.RateLimits.TutorialDone)
+		-- 何度送っても間隔は gap 以上
+		local now, last, lastStage, fired = 0, -math.huge, 0, {}
+		for _ = 1, 400 do
+			now += 0.25
+			local st = send(2, 1, lastStage, last, now, GAP, RETRY)
+			if st then
+				table.insert(fired, now - (if last == -math.huge then 0 else last))
+				last, lastStage = now, st
+			end
+		end
+		local minGap = math.huge
+		for i = 2, #fired do
+			minGap = math.min(minGap, fired[i])
+		end
+		check("送り直しは RETRY 秒以上あく", #fired >= 2 and minGap >= RETRY)
 	end
 
 	---------------------------------------------------------------------------
@@ -191,6 +245,18 @@ return function()
 		eq("T11 キーボード付きタブレット未入力 -> Pc", TutorialLogic.inputKind("None", true, true, false), "Pc")
 		eq("T11 Gamepad9 は Gamepad ではない", TutorialLogic.inputKind("Gamepad9", false, true, false), "Pc")
 		eq("T11 nil -> 端末で決める", TutorialLogic.inputKind(nil, true, false, false), "Touch")
+		-- 表にない種類（Focus・TextInput・None など）は前の結果をそのまま使う（監査 2026-11-12）
+		for _, name in { "Focus", "TextInput", "None", "Accelerometer", "Gyro", "InputMethod" } do
+			eq(`{name} + 前 Gamepad -> Gamepad`, TutorialLogic.inputKind(name, false, true, true, "Gamepad"), "Gamepad")
+			eq(`{name} + 前 Touch -> Touch`, TutorialLogic.inputKind(name, true, true, false, "Touch"), "Touch")
+			eq(`{name} + 前 Pc -> Pc`, TutorialLogic.inputKind(name, true, false, false, "Pc"), "Pc")
+		end
+		eq("前の結果があっても表にある種類はそちら", TutorialLogic.inputKind("Touch", true, true, false, "Pc"), "Touch")
+		eq("前の結果がおかしな値なら端末で決める", TutorialLogic.inputKind("Focus", true, false, false, "Xbox"), "Touch")
+		eq("前の結果なし: Focus は端末で決める", TutorialLogic.inputKind("Focus", false, false, true), "Gamepad")
+		eq("knownInputKind Focus -> nil", TutorialLogic.knownInputKind("Focus"), nil)
+		eq("knownInputKind Gamepad3", TutorialLogic.knownInputKind("Gamepad3"), "Gamepad")
+		eq("knownInputKind MouseWheel", TutorialLogic.knownInputKind("MouseWheel"), "Pc")
 	end
 
 	---------------------------------------------------------------------------

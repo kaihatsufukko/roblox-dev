@@ -92,8 +92,9 @@ local needFailToast = false
 local windowId = 0 -- 待ち時間（Waiting / Intermission）に入るたびに +1
 local autoTriedWindow = -1 -- 自動で出した待ち時間（1つの待ち時間に1回まで）
 local characterSince: number? = nil
-local pendingStage = 0 -- 送る値（レート制限に合わせてまとめて送る）
+local lastSentStage = 0 -- 最後に送った値（送り直しの判定用。送る値そのものは localDone）
 local lastSentAt = -math.huge
+local isStudio = RunService:IsStudio() -- MemoryOnly で自動表示・ヒントを出すのは Studio のときだけ
 local doneRemote: RemoteEvent? = nil
 
 local function phase(): string?
@@ -111,24 +112,34 @@ end
 -- 送信（TutorialDone）
 ---------------------------------------------------------------------------
 
+-- 属性 TutorialDone が localDone に追いつくまで送り直す（判定は TutorialLogic.stageToSend）。
+-- 送る値は送ったあとも消さない: レート制限で捨てられても、通信で落ちても、ResendSeconds 秒ごとにもう一度送る。
+-- 新しい値は間隔（レート制限 + 0.1 秒）が空いていればすぐ送るので、退出の直前に見終わった値もできるだけ届く
 local function flushSend()
-	if pendingStage <= 0 or doneRemote == nil then
+	if doneRemote == nil then
 		return
 	end
-	-- サーバーのレート制限（毎秒 RateLimits.TutorialDone 回）を超えないように間をあける
 	local gap = 1 / GameConfig.RateLimits.TutorialDone + 0.1
-	if os.clock() - lastSentAt < gap then
+	local now = os.clock()
+	local stage = TutorialLogic.stageToSend(
+		localDone,
+		player:GetAttribute("TutorialDone"),
+		lastSentStage,
+		lastSentAt,
+		now,
+		gap,
+		cfg.ResendSeconds
+	)
+	if stage == nil then
 		return
 	end
-	lastSentAt = os.clock()
-	local stage = pendingStage
-	pendingStage = 0
+	lastSentAt = now
+	lastSentStage = stage
 	;(doneRemote :: RemoteEvent):FireServer(stage)
 end
 
 local function sendDone(stage: number)
 	localDone = math.max(localDone, stage)
-	pendingStage = math.max(pendingStage, stage)
 	flushSend()
 end
 
@@ -841,7 +852,7 @@ local function resolveDecision()
 		return
 	end
 	local status = player:GetAttribute("DataStatus")
-	local target = TutorialLogic.hintTarget(status, player:GetAttribute("TutorialDone"))
+	local target = TutorialLogic.hintTarget(status, player:GetAttribute("TutorialDone"), isStudio)
 	if target == nil then
 		return
 	end
@@ -871,7 +882,7 @@ local function tryAuto()
 	if characterSince == nil or os.clock() - (characterSince :: number) < cfg.ShowDelay then
 		return
 	end
-	local part = TutorialLogic.autoPart(player:GetAttribute("DataStatus"), effectiveDone())
+	local part = TutorialLogic.autoPart(player:GetAttribute("DataStatus"), effectiveDone(), nil, isStudio)
 	local p, card = TutorialLogic.pickAuto(auto, part)
 	if p == nil or card == nil then
 		return

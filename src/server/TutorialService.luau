@@ -35,7 +35,8 @@ local REMOTE = "TutorialDone"
 local function publish(player: Player)
 	local profile = SessionDataService.get(player)
 	if profile then
-		player:SetAttribute(ATTR, profile.tutorialDone)
+		-- 保存データは Parts を超える値（将来の版が書いた値）もそのまま持つ。属性に出すときだけ丸める
+		player:SetAttribute(ATTR, math.min(profile.tutorialDone, GameConfig.Tutorial.Parts))
 	else
 		player:SetAttribute(ATTR, nil)
 	end

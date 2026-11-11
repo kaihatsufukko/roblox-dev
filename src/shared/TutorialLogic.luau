@@ -41,8 +41,10 @@ end
 -- 自動で出すまとまり（§2.4 の表）。
 --   "wait" = まだ決めない（読み込み前。Loaded でも TutorialDone 属性がまだ届いていなければ待つ）
 --   "A" / "B" = 前半・後半を出す / nil = 出さない
--- studioAutoShow（省略時 GameConfig.Tutorial.StudioAutoShow）が false なら MemoryOnly では出さない
-function TutorialLogic.autoPart(status: any, done: any, studioAutoShow: boolean?): string?
+-- MemoryOnly で出すのは Studio のときだけ（isStudio。省略時 false）。本番で DataStore が使えず MemoryOnly になった
+-- サーバーでは全員が新しいデータで始まるので、慣れた人にも出てしまうのを防ぐ（監査 2026-11-12）。
+-- studioAutoShow（省略時 GameConfig.Tutorial.StudioAutoShow）が false なら Studio でも MemoryOnly では出さない
+function TutorialLogic.autoPart(status: any, done: any, studioAutoShow: boolean?, isStudio: boolean?): string?
 	if status == nil or status == "Loading" then
 		return "wait"
 	end
@@ -50,7 +52,7 @@ function TutorialLogic.autoPart(status: any, done: any, studioAutoShow: boolean?
 		return nil -- WaitingLock / Failed / Lost / Released / 知らない値
 	end
 	local allowStudio = if studioAutoShow == nil then GameConfig.Tutorial.StudioAutoShow else studioAutoShow
-	if status == "MemoryOnly" and not allowStudio then
+	if status == "MemoryOnly" and not (allowStudio and isStudio == true) then
 		return nil
 	end
 	if done == nil then
@@ -79,7 +81,11 @@ end
 
 -- 状況ヒント（§7）を出す人か。セッションの最初に1回だけ決める（呼び出し側が最初の結果を覚える）。
 -- nil = まだ決まらない（読み込み中。決まるまでは「不明」として出す）
-function TutorialLogic.hintTarget(status: any, done: any): boolean?
+-- MemoryOnly は Studio（isStudio = true）のときだけ新しい人として扱う。本番の MemoryOnly は前に遊んだか分からないので出さない
+function TutorialLogic.hintTarget(status: any, done: any, isStudio: boolean?): boolean?
+	if status == "MemoryOnly" and isStudio ~= true then
+		return false
+	end
 	if status == "Failed" or status == "Lost" then
 		return true -- 新しい人か分からない
 	end
@@ -116,18 +122,40 @@ function TutorialLogic.isMenuPhase(phase: any): boolean
 	return phase == nil or phase == "Waiting" or phase == "Intermission" or phase == "Results"
 end
 
--- 端末の種類（§5.1）。引数は Enum の .Name（文字列）と boolean だけ
-function TutorialLogic.inputKind(lastInputType: any, touchEnabled: boolean, keyboardEnabled: boolean, gamepadEnabled: boolean): InputKind
-	if type(lastInputType) == "string" then
-		if string.match(lastInputType, "^Gamepad[1-8]$") then
-			return "Gamepad"
-		end
-		if lastInputType == "Touch" then
-			return "Touch"
-		end
-		if string.match(lastInputType, "^MouseButton") or lastInputType == "MouseMovement" or lastInputType == "MouseWheel" or lastInputType == "Keyboard" then
-			return "Pc"
-		end
+-- 最後の入力の種類（Enum の .Name）から決まる操作の種類。表にない種類（Focus・TextInput・None など）は nil
+function TutorialLogic.knownInputKind(lastInputType: any): InputKind?
+	if type(lastInputType) ~= "string" then
+		return nil
+	end
+	if string.match(lastInputType, "^Gamepad[1-8]$") then
+		return "Gamepad"
+	end
+	if lastInputType == "Touch" then
+		return "Touch"
+	end
+	if string.match(lastInputType, "^MouseButton") or lastInputType == "MouseMovement" or lastInputType == "MouseWheel" or lastInputType == "Keyboard" then
+		return "Pc"
+	end
+	return nil
+end
+
+-- 端末の種類（§5.1）。引数は Enum の .Name（文字列）と boolean だけ。
+-- previous = 前に表にある種類から決まった結果。表にない種類（Focus・None など）のときはそれをそのまま使う
+-- （ゲームパッドで遊んでいて Alt+Tab すると PC 用に戻る、を防ぐ。監査 2026-11-12）。
+-- previous が無い（まだ何も入力していない）ときだけ、端末の有無で決める
+function TutorialLogic.inputKind(
+	lastInputType: any,
+	touchEnabled: boolean,
+	keyboardEnabled: boolean,
+	gamepadEnabled: boolean,
+	previous: any?
+): InputKind
+	local known = TutorialLogic.knownInputKind(lastInputType)
+	if known then
+		return known
+	end
+	if previous == "Pc" or previous == "Touch" or previous == "Gamepad" then
+		return previous
 	end
 	-- まだ何も入力していない
 	if touchEnabled and not keyboardEnabled then
@@ -137,6 +165,43 @@ function TutorialLogic.inputKind(lastInputType: any, touchEnabled: boolean, keyb
 		return "Gamepad"
 	end
 	return "Pc"
+end
+
+-- 「見た」（TutorialDone）を今送るか（監査 2026-11-12【中】）。送るなら stage、送らないなら nil。
+--   localDone  = このセッションで見終わった一番大きい値（送ったあとも消さない）
+--   attr       = 属性 TutorialDone（サーバーが反映した値。nil = データが使えない / まだ）
+--   lastStage  = 最後に送った値（まだなら 0）/ lastSentAt = 最後に送った時刻 / now = 今
+--   gap        = 送信の最小間隔（サーバーのレート制限より少し長く）/ retry = 届かなかったときに送り直す間隔
+-- 属性が localDone に追いついたら終わり。新しい値は gap をあけてすぐ送る。同じ値は retry 秒ごとに送り直す
+-- （レート制限で捨てられた・届かなかったとき）。属性が nil の間は送り直さない（サーバーは黙って捨てるだけ）。
+-- あとで読み込みが終わって属性が付けば、そこから送り直す
+function TutorialLogic.stageToSend(
+	localDone: number,
+	attr: any,
+	lastStage: number,
+	lastSentAt: number,
+	now: number,
+	gap: number,
+	retry: number
+): number?
+	if localDone <= 0 then
+		return nil
+	end
+	local hasAttr = type(attr) == "number" and attr == attr
+	if hasAttr and attr >= localDone then
+		return nil
+	end
+	local since = now - lastSentAt
+	if since < gap then
+		return nil
+	end
+	if lastStage < localDone then
+		return localDone
+	end
+	if hasAttr and since >= retry then
+		return localDone
+	end
+	return nil
 end
 
 ---------------------------------------------------------------------------

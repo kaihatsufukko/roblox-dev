@@ -91,7 +91,7 @@ function DataLogic.validateProfile(raw: any): (boolean, string?)
 		return false, "pendingPassBonus"
 	end
 	-- 遊び方の進み具合。Parts を超える値は壊れたデータにしない（将来カードを増やしたサーバーが書いた値かもしれない）。
-	-- mergeDefaults で Parts に丸める
+	-- 保存データには丸めずに残し、使うところ（TutorialService の属性）で Parts に丸める
 	if not nonNegInt("tutorialDone") then
 		return false, "tutorialDone"
 	end
@@ -227,7 +227,9 @@ function DataLogic.mergeDefaults(raw: { [string]: any }): ProfileLogic.Profile
 	-- 何回も遊んだ人にも毎回遊び方が出てしまう。tests/data_spec の T30）
 	local tutorial = GameConfig.Tutorial
 	if raw.tutorialDone ~= nil then
-		p.tutorialDone = math.min(raw.tutorialDone, tutorial.Parts)
+		-- 丸めずにそのまま持つ（将来カードを増やしたサーバーが書いた 3 などを、今のサーバーが保存で 2 に戻さない）。
+		-- 使うところ（TutorialService の属性）で Parts に丸める
+		p.tutorialDone = raw.tutorialDone
 	elseif p.roundsPlayed >= tutorial.VeteranRounds then
 		p.tutorialDone = tutorial.Parts -- もう慣れている人には自動で出さない
 	else
