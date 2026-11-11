@@ -74,7 +74,7 @@
 |---|---|---|---|---|
 | P1 | Creator Dashboard で **Game Pass** を作る: ZENII 2倍パス（199 R$）、ネオンスキンセット（199 R$）。商品の画像と説明文も付ける | オーナー | 未 | `GameConfig.luau:257, 264`（ID が 0） |
 | P2 | Creator Dashboard で **Developer Product** を作る: 30分ZENIIブースト（25 R$）、ZENIIパック 小（49 R$）・中（129 R$）・大（299 R$） | オーナー | 未 | `GameConfig.luau:258, 261-263` |
-| P3 | 単品限定スキンの **中身を決める**（何種類、どの物、名前、色）。決まるまで Game Pass は作れない **【決定 2026-11-12】プランナーが案を3つ出し、タイラさんが選ぶ** | オーナー | 作業中（案を提出済み） | ui-spec.md §9 #5、purchase-grant-spec.md §4.7 |
+| P3 | 単品限定スキンの **中身を決める**（何種類、どの物、名前、色）。決まるまで Game Pass は作れない **【決定 2026-11-12】ゴールデンボール（`skin_ball_golden`、金色 Foil＋白い星4つ）1種。中身は cosmetic-spec.md §4.3.1** | オーナー | 済み | ui-spec.md §9 #5、purchase-grant-spec.md §4.7 |
 | P4 | 単品限定スキンを売る処理を作る（カタログ・所持の確認・装備） | スクリプター | 未 | `MonetizationService.luau:53-61`（確認するのは `double_pass` と `neon_set` だけ） |
 | P5 | 作った商品の番号を `src/shared/GameConfig.luau` の `GameConfig.Monetization`（`DoublePassId`, `BoostProductId`, `PackSmallProductId`, `PackMediumProductId`, `PackLargeProductId`, `NeonSetPassId`, `LimitedSkinPassIds`）に入れる | スクリプター（番号はオーナーから） | 未 | `GameConfig.luau:256-274` |
 | P6 | 番号を入れたら、同じ番号が2つの商品に入っていないことを確かめる（コードは同じ番号があるとエラーにする） | スクリプター／テスト | 未 | purchase-grant-spec.md §6・§10.1（`productTable`） |
