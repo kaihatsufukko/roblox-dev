@@ -10,8 +10,9 @@
 --   ・キャラから出現位置までサーバーで Raycast し、壁・床（CanCollide の既存パーツ・地形）があれば拒否
 --   ・前回位置から歩ける距離を超えて動いていたら無視（MovementService。テレポート対策）
 --   ・出現位置までの壁チェックは、下向き以外は投げる物の半径ぶんの Spherecast
---   ・アリーナ外・壁で止めたときは本人に GameFx { kind = "ThrowBlocked" } で知らせる（1秒に1回まで）
---   ・Countdown 中のチャージは Playing 開始時に消す（clearCharges。GO の瞬間に満タンで投げられないように）
+--   ・アリーナ外・壁・移動しすぎで止めたときは本人に GameFx { kind = "ThrowBlocked" } で知らせる（1秒に1回まで）
+--   ・Countdown 中のチャージは Playing 開始時に消す（clearCharges。GO の瞬間に満タンで投げられないように）。
+--     押したままのクライアントは Playing になったときに ThrowChargeStart を送り直す（ThrowController）
 --   ・Remote は RemoteGuard で 1人1秒10回まで。拒否は RemoteGuard がまとめて warn する
 --   ・MaxChargeTime を超えて押し続けた場合は満タンで投げる
 --   ・退出後に遅れて届いた Remote では state を作り直さない
@@ -196,9 +197,10 @@ local function onRelease(player: Player, direction: any)
 		noticeBlocked(player, "out_of_arena")
 		return
 	end
-	-- 前回位置から歩ける距離を超えて動いた直後（テレポート）は無視（本人には知らせない）
+	-- 前回位置から歩ける距離を超えて動いた直後（テレポート）は無視し、本人に短く知らせる（1秒に1回まで）
 	if not MovementService.verify(player) then
 		reject(player, "moved_too_far")
+		noticeBlocked(player, "moved_too_far")
 		return
 	end
 

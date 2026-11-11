@@ -2,8 +2,10 @@
 -- 移動距離のチェック（テレポート対策。docs/game-spec.md §11）。判定は Shared/MovementLogic（Lune でテスト）。
 -- 毎フレーム HumanoidRootPart の位置を観測し、時間に応じてたまる「動ける距離」を超えて動いたら
 -- 最後に信頼できた位置へ PivotTo で戻し、しばらく投げ（ThrowService）と拾い（RoundService → ItemSpawnService）を無視する。
--- 調べない: ラグドール中・落下中（RagdollService が setIncapacitatedCheck で渡す）、
---           サーバーのテレポート（RagdollService.teleport）、キャラ出現。
+-- 戻すのは1人 RollbackMinInterval 秒に1回まで（戻している間も投げ・拾いは無視したまま）。
+-- 調べない: ラグドール中・落下中（RagdollService が setIncapacitatedCheck で渡す）、キャラ出現。
+-- サーバーのテレポート（RagdollService.teleport → teleported）: 基準をすぐテレポート先にし、
+--   TeleportGrace 秒はテレポート先から離れた位置を古い位置の遅延として無視する（MovementLogic.teleport）。
 -- 調べ続けて速さを上乗せ: 起き上がり・落下から戻った直後、歩きのボヨンパッド（GimmickService）。
 -- このモジュールはほかのサービスを require しない（循環を避けるため）。
 
@@ -19,7 +21,7 @@ local MovementService = {}
 
 local cfg = GameConfig.Movement
 
-type Entry = { tracker: MovementLogic.Tracker, incapacitated: boolean }
+type Entry = { tracker: MovementLogic.Tracker, incapacitated: boolean, lastRollbackAt: number }
 
 local entries: { [Player]: Entry } = {}
 
@@ -34,7 +36,7 @@ local function getEntry(player: Player): Entry?
 		if player.Parent ~= Players then
 			return nil
 		end
-		e = { tracker = MovementLogic.newTracker(), incapacitated = false }
+		e = { tracker = MovementLogic.newTracker(), incapacitated = false, lastRollbackAt = -math.huge }
 		entries[player] = e
 	end
 	return e
@@ -76,11 +78,13 @@ local function observe(player: Player, now: number): boolean
 	local p = root.Position
 	local suspicious =
 		MovementLogic.observe(e.tracker, { x = p.X, y = p.Y, z = p.Z }, now, humanoid.WalkSpeed, incap)
-	if suspicious then
-		-- 最後に信頼できた位置へ戻す（向きはそのまま、水平の速度は消す）
+	if suspicious and now - e.lastRollbackAt >= cfg.RollbackMinInterval then
+		-- 最後に信頼できた位置へ戻す（向きはそのまま、水平の速度は消す）。1人 RollbackMinInterval 秒に1回まで
+		-- （戻さなかった分も基準は戻す先のままなので、次の観測でまた弾かれ、間隔があけば戻す）
 		local target = MovementLogic.rollbackTarget(e.tracker)
 		local character = player.Character
 		if target and character then
+			e.lastRollbackAt = now
 			local delta = Vector3.new(target.x, target.y, target.z) - root.Position
 			if delta.X == delta.X and delta.Magnitude < math.huge then
 				character:PivotTo(character:GetPivot() + delta)
@@ -99,11 +103,22 @@ function MovementService.setIncapacitatedCheck(check: (Player) -> boolean)
 	incapacitatedCheck = check
 end
 
--- seconds 秒のあいだ調べない（サーバーのテレポート・パッドなど）
+-- seconds 秒のあいだ調べない（キャラ出現など、行き先をサーバーが知らないとき）
 function MovementService.exempt(player: Player, seconds: number?)
 	local e = getEntry(player)
 	if e then
-		MovementLogic.exempt(e.tracker, os.clock(), seconds or cfg.TeleportExempt)
+		MovementLogic.exempt(e.tracker, os.clock(), seconds or cfg.SpawnExempt)
+	end
+end
+
+-- サーバーが position へテレポートした（RagdollService.teleport が PivotTo の直後に呼ぶ）。
+-- 基準をすぐテレポート先にする。調べない時間は作らない
+function MovementService.teleported(player: Player, position: Vector3)
+	local e = getEntry(player)
+	if e then
+		local _, humanoid = getRootAndHumanoid(player)
+		local walkSpeed = if humanoid then humanoid.WalkSpeed else cfg.MinWalkSpeed
+		MovementLogic.teleport(e.tracker, os.clock(), { x = position.X, y = position.Y, z = position.Z }, walkSpeed)
 	end
 end
 

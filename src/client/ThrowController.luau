@@ -200,10 +200,15 @@ function ThrowController.start()
 	player.CharacterAdded:Connect(onCharacter)
 
 	-- ラウンドのフェーズが Playing 以外に変わったら解除（Results・Countdown で投げるボタンを隠すとき）。
-	-- Playing になったとき（GO 直後）は解除しない（押し始めた投げを消さない）
+	-- Playing になったとき（GO 直後）は解除しない（押し始めた投げを消さない）。ただしサーバーは Playing 開始時に
+	-- Countdown 中のチャージを消す（ThrowService.clearCharges）ので、押したままなら開始時刻を今に戻して
+	-- ThrowChargeStart を送り直す（PC で Countdown 中に押し始めると、画面のチャージだけ残って離しても投げられなかった）
 	Shared:GetAttributeChangedSignal("RoundPhase"):Connect(function()
 		if Shared:GetAttribute("RoundPhase") ~= "Playing" then
 			cancelCharge()
+		elseif chargeSource ~= nil then
+			chargeStartedAt = os.clock()
+			startRemote:FireServer()
 		end
 	end)
 

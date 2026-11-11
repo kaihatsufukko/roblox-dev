@@ -232,6 +232,7 @@ require("./pass_bonus_spec")()
 require("./shop_spec")()
 require("./purchase_spec")()
 require("./movement_spec")()
+require("./studio_zenii_spec")()
 require("./save_queue_spec")()
 
 print("")

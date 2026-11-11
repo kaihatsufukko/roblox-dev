@@ -284,7 +284,7 @@ function RagdollService.teleport(player: Player, cf: CFrame)
 	local s = getStatus(player)
 	s.lastPos = root.Position
 	s.teleportGen += 1
-	MovementService.exempt(player)
+	MovementService.teleported(player, root.Position)
 end
 
 function RagdollService.randomSpawnCFrame(): CFrame

@@ -15,6 +15,7 @@
 --   - game:BindToClose で全員分をロックを外して保存し（印の付いたデータも含む）、終わるまで待つ（上限 CloseTimeout 秒）
 --   - Studio で DataStore が使えない（API アクセス無効・未公開）ときはメモリだけで動く（保存しない）
 --   - Studio で DataStore が使えるときは、本番とは別の DataStore（StoreName .. "_studio"）を使う
+--   - Studio だけ、読み込んだ ZENII が DataLogic.StudioZeniiFloor 未満なら引き上げる（applyStudioZeniiFloor。本番では効かない）
 
 local DataStoreService = game:GetService("DataStoreService")
 local HttpService = game:GetService("HttpService")
@@ -67,13 +68,23 @@ local function setStatus(player: Player, state: PlayerState, status: DataLogic.S
 	SessionDataService.setStatus(player, status)
 end
 
+-- 使う DataStore の名前。Studio では StoreName .. "_studio"（開発者本人の本番データを書き換えない）
+local activeStoreName = DataLogic.storeName(cfg.StoreName, RunService:IsStudio())
+
+-- 【Studio 専用】ZENII を StudioZeniiFloor まで足す。本番（IsStudio() が false）では何もしない。
+-- activeStoreName が Studio 用（PlayerData_v1_studio）のときだけ効くので、本番の DataStore には書かれない
+local function applyStudioZeniiFloor(profile: ProfileLogic.Profile)
+	if DataLogic.applyStudioZeniiFloor(profile, RunService:IsStudio(), activeStoreName) then
+		print(`[DataService] Studio: ZENII を {DataLogic.StudioZeniiFloor} にしました（{activeStoreName}）`)
+	end
+end
+
 local function detectMode()
 	if game.PlaceId == 0 or game.GameId == 0 then
 		mode = "Memory" -- 未公開のプレイス（DataStore は使えない）
 	else
 		local ok, ds = pcall(function()
-			-- Studio では StoreName .. "_studio"（開発者本人の本番データを書き換えない）
-			return DataStoreService:GetDataStore(DataLogic.storeName(cfg.StoreName, RunService:IsStudio()))
+			return DataStoreService:GetDataStore(activeStoreName)
 		end)
 		if not ok then
 			mode = "Memory"
@@ -233,6 +244,7 @@ local function load(player: Player)
 	end
 	if mode == "Memory" then
 		state.profile = ProfileLogic.new()
+		applyStudioZeniiFloor(state.profile :: ProfileLogic.Profile)
 		state.status = "MemoryOnly"
 		SessionDataService.attach(player, state.profile, "MemoryOnly")
 		return
@@ -253,6 +265,7 @@ local function load(player: Player)
 		local r = result :: DataLogic.LoadResult?
 		if ok and r and r.ok and r.record then
 			state.profile = DataLogic.copyProfile(r.record.profile)
+			applyStudioZeniiFloor(state.profile :: ProfileLogic.Profile)
 			state.saveCount = r.record.saveCount
 			state.status = "Loaded"
 			if player.Parent ~= Players then

@@ -244,6 +244,33 @@ function DataLogic.storeName(base: string, isStudio: boolean): string
 	return if isStudio then base .. "_studio" else base
 end
 
+-- Studio でテストしやすくするための ZENII の下限
+DataLogic.StudioZeniiFloor = 5000
+
+-- 【Studio 専用】読み込んだプロフィールの ZENII が StudioZeniiFloor 未満なら StudioZeniiFloor にする。変えたら true。
+-- 本番では絶対に効かないこと（tests/data_spec で確認）:
+--   ・isStudio は呼び出し側が RunService:IsStudio() を渡す。true（boolean）のときだけ効く（"true" や 1 は効かない）
+--   ・storeName が Studio 用の DataStore（StoreName .. "_studio" = "PlayerData_v1_studio"）のときだけ効く。
+--     本番の DataStore（"PlayerData_v1"）を使っているときは、isStudio が true でも変えない
+--     → 増えた ZENII が書かれるのは Studio 用の DataStore（またはメモリだけ）に限られる
+function DataLogic.applyStudioZeniiFloor(profile: ProfileLogic.Profile, isStudio: boolean, storeName: string): boolean
+	if isStudio ~= true then
+		return false
+	end
+	local studioStore = DataLogic.storeName(GameConfig.Data.StoreName, true)
+	if storeName ~= studioStore or storeName == GameConfig.Data.StoreName then
+		return false
+	end
+	if type(profile) ~= "table" or type(profile.zenii) ~= "number" or profile.zenii ~= profile.zenii then
+		return false
+	end
+	if profile.zenii >= DataLogic.StudioZeniiFloor then
+		return false
+	end
+	profile.zenii = DataLogic.StudioZeniiFloor
+	return true
+end
+
 -- ほかのサーバーがロックを持っているか（同じサーバーのロック、古いロックは持っていない扱い）
 function DataLogic.isLockedByOther(session: any, jobId: string, now: number, timeout: number): boolean
 	if type(session) ~= "table" then

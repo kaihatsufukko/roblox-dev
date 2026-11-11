@@ -11,8 +11,14 @@
 -- 怪しい移動のときは:
 --   ・FlagSeconds の間、投げと拾いを無視する（isTrusted が false）
 --   ・最後に信頼できた位置（trustedPos）を基準に戻す。呼び出し側（MovementService）はキャラをそこへ戻す
+-- 弾かなくても、1回で BigStepDistance を超えて動いたら BigStepUntrustSeconds の間 投げと拾いを無視する。
 --
--- 調べない（基準を捨てる）のは、サーバーが動かすとき（テレポート・リスポーン）とラグドール中・落下中だけ。
+-- サーバーのテレポート（teleport）: 基準をすぐテレポート先に置き換える。TeleportGrace 秒のあいだ、
+--   テレポート先から「そこから動ける距離」より離れた位置は、テレポート前の古い位置が遅れて届いたものとして無視する
+--   （基準を更新しない・弾かない。ただしその間は isTrusted が false）。テレポート先の近くの位置だけ受け付ける。
+--   猶予が終わっても離れたままなら、ふつうに弾いてテレポート先（最後に信頼できた位置）へ戻す。
+--
+-- 調べない（基準を捨てる）のは、リスポーン直後とラグドール中・落下中だけ。
 -- パッドで跳ねた直後・起き上がった直後は調べ続け、その間だけ速さを上乗せする（boost）。
 -- 高さ（ジャンプ・落下）は見ない。
 
@@ -25,10 +31,15 @@ export type Tracker = {
 	trustedPos: Vec3?, -- 最後に信頼できた位置（怪しい移動のとき戻す先）
 	lastAt: number, -- 最後に観測した時刻
 	budget: number, -- 今動ける水平距離（studs）
-	exemptUntil: number, -- この時刻までは調べない（サーバーのテレポート・リスポーン）
+	exemptUntil: number, -- この時刻までは調べない（リスポーン）
 	boostUntil: number, -- この時刻までは速さを上乗せする（パッド・起き上がり）
 	boostSpeed: number, -- 上乗せする水平の速さ（studs/s）
-	flaggedUntil: number, -- この時刻までは投げ・拾いを無視
+	flaggedUntil: number, -- この時刻までは投げ・拾いを無視（怪しい移動）
+	untrustedUntil: number, -- この時刻までは投げ・拾いを無視（1回の大きな移動）
+	teleportPos: Vec3?, -- サーバーのテレポート先
+	teleportAt: number, -- サーバーがテレポートした時刻
+	teleportUntil: number, -- この時刻までは、テレポート先から離れた位置を古い位置の遅延として無視する
+	stale: boolean, -- 最後の観測を古い位置として無視した（その間は投げ・拾いを受け付けない）
 }
 
 local MovementLogic = {}
@@ -55,6 +66,11 @@ function MovementLogic.newTracker(): Tracker
 		boostUntil = 0,
 		boostSpeed = 0,
 		flaggedUntil = 0,
+		untrustedUntil = 0,
+		teleportPos = nil,
+		teleportAt = 0,
+		teleportUntil = 0,
+		stale = false,
 	}
 end
 
@@ -78,7 +94,7 @@ function MovementLogic.horizontalDistance(a: Vec3, b: Vec3): number
 	return math.sqrt(dx * dx + dz * dz)
 end
 
--- seconds 秒のあいだ調べない（サーバーのテレポート・リスポーン）。基準の位置も捨てる
+-- seconds 秒のあいだ調べない（リスポーン。出現位置をサーバーが前もって知らないとき）。基準の位置も捨てる
 function MovementLogic.exempt(tracker: Tracker, now: number, seconds: number)
 	tracker.exemptUntil = math.max(tracker.exemptUntil, now + seconds)
 	tracker.lastPos = nil
@@ -102,6 +118,34 @@ local function resetBase(tracker: Tracker, p: Vec3, now: number, walkSpeed: numb
 	tracker.budget = MovementLogic.capacity(walkSpeed, 0)
 end
 
+-- サーバーが dest へテレポートした。基準をすぐ dest にし、TeleportGrace 秒のあいだ dest から離れた位置は無視する。
+-- 位置がわかっているので、リスポーンの「調べない」時間（exempt）はここで打ち切る（どこへでも動ける時間を作らない）
+function MovementLogic.teleport(tracker: Tracker, now: number, dest: Vec3, walkSpeed: number)
+	if not validPos(dest) then
+		MovementLogic.exempt(tracker, now, GameConfig.Movement.SpawnExempt)
+		return
+	end
+	resetBase(tracker, copy(dest), now, walkSpeed)
+	tracker.exemptUntil = 0
+	tracker.teleportPos = copy(dest)
+	tracker.teleportAt = now
+	tracker.teleportUntil = now + GameConfig.Movement.TeleportGrace
+	tracker.stale = false
+end
+
+-- テレポート直後の猶予中に、p がテレポート先から離れすぎている（古い位置が遅れて届いた）か。
+-- 「離れすぎ」= テレポートしてから今までに動ける距離（上乗せ込みの速さ × 経過時間 + たまる上限）を超える
+local function isStaleAfterTeleport(tracker: Tracker, p: Vec3, now: number, walkSpeed: number): boolean
+	local dest = tracker.teleportPos
+	if dest == nil or now >= tracker.teleportUntil then
+		return false
+	end
+	local boostSpeed = if now < tracker.boostUntil then tracker.boostSpeed else 0
+	local elapsed = math.max(now - tracker.teleportAt, 0)
+	local reach = MovementLogic.capacity(walkSpeed, boostSpeed) + MovementLogic.rate(walkSpeed, boostSpeed) * elapsed
+	return MovementLogic.horizontalDistance(dest, p) > reach
+end
+
 local function flag(tracker: Tracker, now: number)
 	tracker.flaggedUntil = now + GameConfig.Movement.FlagSeconds
 	-- 呼び出し側が trustedPos へ戻すので、基準もそこへ戻す
@@ -117,6 +161,12 @@ function MovementLogic.observe(tracker: Tracker, pos: Vec3, now: number, walkSpe
 		return true
 	end
 	local p = copy(pos)
+	-- テレポート直後に届いた古い位置: 基準を変えず、弾きもしない（ラグドール中でも同じ。古い位置を基準にしない）
+	if isStaleAfterTeleport(tracker, p, now, walkSpeed) then
+		tracker.stale = true
+		return false
+	end
+	tracker.stale = false
 	local last = tracker.lastPos
 	if exempt or now < tracker.exemptUntil or last == nil then
 		resetBase(tracker, p, now, walkSpeed)
@@ -137,6 +187,10 @@ function MovementLogic.observe(tracker: Tracker, pos: Vec3, now: number, walkSpe
 	tracker.budget -= dist
 	tracker.lastPos = p
 	tracker.trustedPos = copy(p)
+	if dist > GameConfig.Movement.BigStepDistance then
+		-- 弾くほどではないが1回で大きく動いた（ためた距離を一気に使った）: 少しのあいだ投げ・拾いを受け付けない
+		tracker.untrustedUntil = math.max(tracker.untrustedUntil, now + GameConfig.Movement.BigStepUntrustSeconds)
+	end
 	return false
 end
 
@@ -147,14 +201,18 @@ function MovementLogic.rollbackTarget(tracker: Tracker): Vec3?
 end
 
 -- 投げ・拾いを受け付けてよいか
+-- （怪しい移動の直後・1回の大きな移動の直後・テレポート直後に古い位置が届いている間は false）
 function MovementLogic.isTrusted(tracker: Tracker, now: number): boolean
-	return now >= tracker.flaggedUntil
+	return now >= tracker.flaggedUntil and now >= tracker.untrustedUntil and not tracker.stale
 end
 
 -- 今の移動を本人の操作（放置判定の「入力あり」）として数えてよいか。
 -- サーバーのテレポート・リスポーンの直後、パッド・起き上がりの直後（boost 中）、怪しい移動の直後は数えない
 function MovementLogic.isPlayerDriven(tracker: Tracker, now: number): boolean
-	return now >= tracker.exemptUntil and now >= tracker.boostUntil and now >= tracker.flaggedUntil
+	return now >= tracker.exemptUntil
+		and now >= tracker.teleportUntil
+		and now >= tracker.boostUntil
+		and now >= tracker.flaggedUntil
 end
 
 return MovementLogic

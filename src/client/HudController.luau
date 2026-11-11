@@ -181,6 +181,8 @@ local function onFx(payload: any)
 			HudController.pushFeed("エリアの外では投げられません", C.Text)
 		elseif payload.reason == "spawn_blocked" then
 			HudController.pushFeed("壁が近すぎて投げられません", C.Text)
+		elseif payload.reason == "moved_too_far" then
+			HudController.pushFeed("動きが速すぎたため、少しのあいだ投げられません", C.Text)
 		end
 	end
 end

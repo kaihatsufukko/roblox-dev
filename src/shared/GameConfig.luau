@@ -33,7 +33,7 @@ GameConfig.Arena = {
 	OutOfBoundsMargin = 40, -- 床の端（Center ± HalfSize）から水平に 40 stud 以上外で場外
 	-- 投げるときのキャラ（HumanoidRootPart）の高さの許容範囲（§11 投げる位置のチェック）
 	ThrowMinYBelowFloor = 5, -- FloorY − 5 より下では投げられない
-	ThrowMaxYAboveFloor = 40, -- FloorY + 40 より上では投げられない（ジャンプ・歩きボヨンは十分下）
+	ThrowMaxYAboveFloor = 25, -- FloorY + 25 より上では投げられない（ジャンプ・歩きボヨン（約9 stud）は十分下）
 	-- 出現位置は「中心からの相対座標」を、アリーナの半分の大きさ（HalfSize）に対する割合（-1..1）で書く。
 	-- HalfSize=70 なら 0.7 = 49 stud。すべて Center ± HalfSize の内側（tests/config_spec で確認）。
 	-- プレイヤーの出現位置（Countdown のテレポート、場外後のリスポーン）
@@ -301,14 +301,19 @@ GameConfig.Movement = {
 	MinWalkSpeed = 16, -- WalkSpeed がこれより小さくても（Countdown のロック直後など）この速さまでは許す
 	SpeedFactor = 1.25,
 	Slack = 6, -- たまる上限の余裕（studs）。通信の揺れ・段差の押し出しなど
-	BankSeconds = 1.5, -- たまる上限（秒ぶん）。通信の遅れでまとめて届いた移動はこの範囲で吸収する
+	BankSeconds = 0.6, -- たまる上限（秒ぶん）。通信の遅れでまとめて届いた移動はこの範囲で吸収する
 	FlagSeconds = 2.0, -- 怪しい移動のあと、投げ・拾いを無視する秒数
-	-- 調べない時間（秒）。サーバーが動かしたときだけ
-	TeleportExempt = 1.0, -- サーバーのテレポート後
-	SpawnExempt = 1.0, -- キャラ出現（リスポーン）後
+	-- 1回の観測で BigStepDistance stud を超えて動いたら（弾かなくても）BigStepUntrustSeconds 秒は投げ・拾いを無視する
+	BigStepDistance = 15,
+	BigStepUntrustSeconds = 0.5,
+	RollbackMinInterval = 0.5, -- 怪しい移動で元の位置へ戻すのは1人この秒数に1回まで
+	-- サーバーのテレポート後: 基準はすぐテレポート先にする。この秒数のあいだ、テレポート先から離れた位置は
+	-- 「古い位置の遅延」として無視し（基準を更新しない・弾かない）、テレポート先の近くの位置だけ受け付ける
+	TeleportGrace = 1.5,
+	SpawnExempt = 1.0, -- キャラ出現（リスポーン）後に調べない秒数（出現位置をサーバーが前もって知らないため）
 	-- 調べ続けるが速さを上乗せする時間（秒）と上乗せ（studs/s）
 	RagdollRecoverBoost = 1.5, -- ラグドール・落下が終わった後（ノックバックの惰性）
-	RecoverMaxExtraSpeed = 120, -- 起き上がり時の水平速度（サーバー所有中に測った値）の上限
+	RecoverMaxExtraSpeed = 60, -- 起き上がり時の水平速度（サーバー所有中に測った値）の上限
 	PadBoost = 1.5, -- 歩いてボヨンパッドで跳ねた後
 	PadExtraSpeed = 10, -- パッドの水平速度ぶん（跳ねは上向きだけだが、縁で押し出される分の余裕）
 }
