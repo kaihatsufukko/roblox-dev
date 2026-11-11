@@ -8,7 +8,7 @@
 --   ③ プレイヤーがこのサーバーにいるか                       → いないなら NotYet
 --   ④ データの読み込みを待つ（最大 ReceiptDataWaitMax 秒）    → 使えないなら NotYet
 --   ⑤ 同じ人の購入処理が終わるまで待つ（lock）
---   ⑥ PurchaseId がもう記録されているか                      → あれば Granted（渡さない）
+--   ⑥ PurchaseId がもう記録されているか                      → あれば onAlreadyGranted（記録用）→ Granted（渡さない）
 --   ⑦ 渡す（ブースト延長 or ZENII 加算）＋ PurchaseId を記録（同じ表に同時に書く）
 --   ⑧ save（すぐ保存）: 成功 → onGranted → Granted / 失敗 → ⑦ を取り消して NotYet
 --   （途中でエラー → NotYet）
@@ -41,6 +41,10 @@ export type Deps = {
 	-- 保存に失敗して取り消したあと（任意）。保存を待つ間にほかの処理（ラウンド報酬）が属性を付与後の値で
 	-- 書いていることがあるので、取り消した後の値に直す
 	onReverted: ((player: any, profile: ProfileLogic.Profile) -> ())?,
+	-- ⑥ 付与済み（AlreadyGranted）で Granted を返す直前（任意）。購入の記録用（保存のあと Granted を返す前に
+	-- サーバーが落ちて再送された購入も記録する。監査 新9）。info.resent = true、前後の値はどちらも今の値。
+	-- ここでエラーが出ても Granted を返す
+	onAlreadyGranted: ((player: any, info: GrantInfo) -> ())?,
 	log: ((message: string) -> ())?, -- warn（無ければ出さない）
 	maxWait: number?, -- 待つ上限（nil = GameConfig.Monetization.ReceiptDataWaitMax）
 	pollInterval: number?, -- 待つ間隔（nil = 1 秒）
@@ -59,6 +63,7 @@ export type GrantInfo = {
 	zeniiAfter: number,
 	boostExpiresBefore: number,
 	boostExpiresAfter: number,
+	resent: boolean?, -- true = 付与済みの再送（AlreadyGranted）。前後の値は再送を受けたときの値
 }
 
 export type Decision = "Granted" | "NotYet"
@@ -85,6 +90,26 @@ local function grant(receipt: { [string]: any }, deps: Deps, player: any): (Deci
 		deps.products
 	)
 	if action == "AlreadyGranted" then
+		local f = deps.onAlreadyGranted
+		if f and product and profile then
+			local info: GrantInfo = {
+				kind = product.kind,
+				key = product.key,
+				purchaseId = purchaseId,
+				amount = if product.kind == "pack"
+					then product.zenii :: number
+					else GameConfig.Monetization.BoostDurationSeconds,
+				zeniiBefore = profile.zenii,
+				zeniiAfter = profile.zenii,
+				boostExpiresBefore = profile.boostExpiresAt,
+				boostExpiresAfter = profile.boostExpiresAt,
+				resent = true,
+			}
+			local okNotify, err = pcall(f, player, info)
+			if not okNotify then
+				log(deps, `[ReceiptFlow] 付与済みの通知でエラー {purchaseId}: {err}`)
+			end
+		end
 		return "Granted", "already_granted"
 	elseif action ~= "Apply" or product == nil or profile == nil then
 		return "NotYet", reason or "not_loaded"

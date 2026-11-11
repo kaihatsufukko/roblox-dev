@@ -90,8 +90,13 @@ return function()
 		local t2 = MovementLogic.newTracker()
 		MovementLogic.observe(t2, at(0), 0, WALK, false)
 		MovementLogic.observe(t2, at(60), DT, WALK, false)
-		check("stale cheat pos flagged again", MovementLogic.observe(t2, at(60), 2 * DT, WALK, false))
+		-- 引き戻しの直後（RollbackGrace の間）は、弾いた位置に近い位置を古い位置として無視する（弾き直さない）
+		check("stale cheat pos ignored in rollback grace", not MovementLogic.observe(t2, at(60), 2 * DT, WALK, false))
+		check("stale cheat pos untrusted", not MovementLogic.isTrusted(t2, 2 * DT))
 		eq("rollback target unchanged", (MovementLogic.rollbackTarget(t2) :: any).x, 0)
+		-- 戻らずにそこに居続けたら、窓が終わったところでまた弾く
+		check("cheat pos flagged again after grace", MovementLogic.observe(t2, at(60), DT + cfg.RollbackGrace + 0.01, WALK, false))
+		eq("rollback target still unchanged", (MovementLogic.rollbackTarget(t2) :: any).x, 0)
 	end
 
 	H.section("MovementLogic.observe: 止まって待ってから瞬間移動")
@@ -101,8 +106,8 @@ return function()
 		for i = 1, 600 do -- 10秒止まる
 			MovementLogic.observe(t, at(0), i * DT, WALK, false)
 		end
-		local cap = MovementLogic.capacity(WALK)
-		check("standing 10s banks only up to cap", MovementLogic.observe(t, at(cap + 1), 10 + DT, WALK, false))
+		local cap = MovementLogic.rollbackCapacity(WALK)
+		check("standing 10s banks only up to rollback cap", MovementLogic.observe(t, at(cap + 1), 10 + DT, WALK, false))
 		local u = MovementLogic.newTracker()
 		MovementLogic.observe(u, at(0), 0, WALK, false)
 		check("move within cap ok", not MovementLogic.observe(u, at(cap - 1), 10, WALK, false))
@@ -133,14 +138,31 @@ return function()
 		eq("BankSeconds", cfg.BankSeconds, 0.6)
 		-- 止まって待っても、ためられるのは 20 × 0.6 + 6 = 18 stud まで
 		eq("capacity at WalkSpeed 16", MovementLogic.capacity(WALK), WALK * cfg.SpeedFactor * 0.6 + cfg.Slack)
-		local t = MovementLogic.newTracker()
-		MovementLogic.observe(t, at(0), 0, WALK, false)
-		check("25 stud jump after waiting 5s flagged", MovementLogic.observe(t, at(25), 5, WALK, false))
-		-- 1.5秒止まって見えた後の 1.5秒分のまとめ移動（24 stud）も弾く（以前の 1.5 秒では通っていた）
+		-- 毎フレーム観測しながら 5 秒立ち止まる（観測を飛ばすとサーバーのカクつき扱いになる）
+		local function stood(): MovementLogic.Tracker
+			local s = MovementLogic.newTracker()
+			MovementLogic.observe(s, at(0), 0, WALK, false)
+			for i = 1, 299 do
+				MovementLogic.observe(s, at(0), i * DT, WALK, false)
+			end
+			return s
+		end
+		local t = stood()
+		-- 18 stud を超えたら投げ・拾いを無視する（引き戻すのは 36 stud を超えたときだけ。監査 新1）
+		check("25 stud jump after waiting 5s not rolled back", not MovementLogic.observe(t, at(25), 5, WALK, false))
+		check("25 stud jump untrusted", not MovementLogic.isTrusted(t, 5))
+		check("25 stud jump untrusted for OverBankUntrustSeconds", not MovementLogic.isTrusted(t, 5 + cfg.OverBankUntrustSeconds - 0.01))
+		check("trusted after OverBankUntrustSeconds", MovementLogic.isTrusted(t, 5 + cfg.OverBankUntrustSeconds))
+		check("over bank is still player-driven", MovementLogic.isPlayerDriven(t, 5.1))
+		-- 1.5秒止まって見えた後の 1.5秒分のまとめ移動（24 stud）: 引き戻さず、投げ・拾いだけ無視
 		local u = MovementLogic.newTracker()
 		MovementLogic.observe(u, at(0), 0, WALK, false)
 		run(u, 0, 0, WALK, 2, DT)
-		check("1.5s burst now flagged", MovementLogic.observe(u, at(WALK * 3.5), 3.5, WALK, false))
+		check("1.5s burst not rolled back", not MovementLogic.observe(u, at(WALK * 3.5), 3.5, WALK, false))
+		check("1.5s burst untrusted", not MovementLogic.isTrusted(u, 3.5))
+		-- 40 stud（1.5秒分を超える）は引き戻す
+		local v = stood()
+		check("40 stud jump after waiting 5s rolled back", MovementLogic.observe(v, at(40), 5, WALK, false))
 	end
 
 	H.section("MovementLogic: 1回で BigStepDistance を超えたら少しのあいだ投げ・拾いを無視")
@@ -314,5 +336,131 @@ return function()
 		MovementLogic.observe(u, at(0), 0, WALK, false)
 		MovementLogic.observe(u, at(80), DT, WALK, false)
 		check("suspicious move not counted", not MovementLogic.isPlayerDriven(u, DT))
+	end
+
+	H.section("監査 新1: 通信が止まってまとめて届いても、1.5秒分までは引き戻さない")
+	do
+		eq("RollbackBankSeconds", cfg.RollbackBankSeconds, 1.5)
+		eq("RollbackGrace", cfg.RollbackGrace, 1.0)
+		eq("rollback capacity at WalkSpeed 16 = 36", MovementLogic.rollbackCapacity(WALK), 36)
+		-- 歩いている間に通信が 1.1 秒止まる（サーバーには同じ位置が届き続ける）→ 1.1 秒分（17.6 stud）がまとめて届く
+		local function stall(seconds: number): (MovementLogic.Tracker, boolean, number)
+			local t = MovementLogic.newTracker()
+			MovementLogic.observe(t, at(0), 0, WALK, false)
+			run(t, 0, 0, WALK, 2, DT)
+			local x = WALK * 2
+			local n = math.floor(seconds / DT + 0.5)
+			for i = 1, n do
+				MovementLogic.observe(t, at(x), 2 + i * DT, WALK, false)
+			end
+			local now = 2 + n * DT + DT
+			return t, MovementLogic.observe(t, at(x + WALK * (seconds + DT)), now, WALK, false), now
+		end
+		local t1, rolled1, now1 = stall(1.1)
+		check("1.1s stall: not rolled back", not rolled1)
+		check("1.1s stall: no flag", t1.flaggedUntil == 0)
+		eq("1.1s stall: walk on ok", run(t1, now1, WALK * (3.1 + DT), WALK, 2, DT), nil)
+		local t2, rolled2, now2 = stall(1.5)
+		check("1.5s stall: not rolled back", not rolled2)
+		check("1.5s stall: throws ignored", not MovementLogic.isTrusted(t2, now2))
+		check("1.5s stall: base moved to new pos", (MovementLogic.rollbackTarget(t2) :: any).x > WALK * 3)
+		local _, rolled3 = stall(2.5)
+		check("2.5s stall (40 stud): rolled back", rolled3)
+
+		-- 引き戻したあと、引き戻しが届くまで古い位置が届き続けても、弾き直さない（1回だけ）
+		local t = MovementLogic.newTracker()
+		MovementLogic.observe(t, at(0), 0, WALK, false)
+		for i = 1, 180 do -- 3秒止まる
+			MovementLogic.observe(t, at(0), i * DT, WALK, false)
+		end
+		check("3s stall burst rolled back", MovementLogic.observe(t, at(48), 3 + DT, WALK, false))
+		local flaggedUntil = t.flaggedUntil
+		local again = 0
+		-- 往復 0.4 秒の間はクライアントが先へ歩き続けた位置が届く
+		for i = 1, 24 do
+			if MovementLogic.observe(t, at(48 + WALK * i * DT), 3 + DT + i * DT, WALK, false) then
+				again += 1
+			end
+		end
+		-- 引き戻しが届いたあとは戻した位置から歩く
+		for i = 1, 60 do
+			if MovementLogic.observe(t, at(WALK * i * DT), 3.4 + DT + i * DT, WALK, false) then
+				again += 1
+			end
+		end
+		eq("no second rollback from stale positions", again, 0)
+		eq("flaggedUntil not extended", t.flaggedUntil, flaggedUntil)
+		check("trusted after FlagSeconds", MovementLogic.isTrusted(t, 3 + DT + cfg.FlagSeconds))
+	end
+
+	H.section("監査 新2: サーバーのカクつき（dt が大きい）では引き戻さない")
+	do
+		-- 4人がそれぞれの向き・速さで歩いている最中にサーバーが 1.1 秒止まる
+		local rolled = 0
+		for k = 1, 4 do
+			local t = MovementLogic.newTracker()
+			local speed = WALK * (0.5 + k * 0.125)
+			MovementLogic.observe(t, at(0), 0, WALK, false)
+			run(t, 0, 0, speed, 2, DT)
+			if MovementLogic.observe(t, at(speed * 3.1), 3.1, WALK, false) then
+				rolled += 1
+			end
+			-- そのあとも普通に歩ける
+			if run(t, 3.1, speed * 3.1, speed, 2, DT) ~= nil then
+				rolled += 1
+			end
+		end
+		eq("1.1s server hitch: nobody rolled back", rolled, 0)
+		-- 2秒止まっても、止まった時間分はまるごと認める
+		local t = MovementLogic.newTracker()
+		MovementLogic.observe(t, at(0), 0, WALK, false)
+		run(t, 0, 0, WALK, 2, DT)
+		check("2s server hitch not rolled back", not MovementLogic.observe(t, at(WALK * 4), 4, WALK, false))
+		check("2s server hitch not over bank (throws ok after big step)", MovementLogic.isTrusted(t, 4 + cfg.BigStepUntrustSeconds))
+		-- dt はサーバーの時計: 止まった分を超える瞬間移動は今まで通り引き戻す
+		local c = MovementLogic.newTracker()
+		MovementLogic.observe(c, at(0), 0, WALK, false)
+		run(c, 0, 0, WALK, 2, DT)
+		check("hitch + teleport beyond dt*rate still rolled back", MovementLogic.observe(c, at(WALK * 2 + 80), 3.1, WALK, false))
+		-- 1フレームごとの観測ではためられる量は増えない
+		local f = MovementLogic.newTracker()
+		MovementLogic.observe(f, at(0), 0, WALK, false)
+		for i = 1, 600 do
+			MovementLogic.observe(f, at(0), i * DT, WALK, false)
+		end
+		check("normal frames: still capped", f.budget <= MovementLogic.capacity(WALK) + 1e-9 and f.rollbackBudget <= 36 + 1e-9)
+	end
+
+	H.section("監査 新3: テレポートの猶予中は、テレポート先より元の位置に近い位置を無視")
+	do
+		-- 0 から 30 stud 先へテレポート。クライアントはまだ元の位置からテレポート先の向きへ歩いている
+		local function tp(): MovementLogic.Tracker
+			local t = MovementLogic.newTracker()
+			MovementLogic.observe(t, at(0), 0, WALK, false)
+			MovementLogic.teleport(t, 1, at(30), WALK, at(0))
+			return t
+		end
+		local t = tp()
+		local flagged = false
+		for i = 1, 36 do -- 0.6 秒分の古い位置（0 → 9.6）
+			if MovementLogic.observe(t, at(WALK * i * DT), 1 + i * DT, WALK, false) then
+				flagged = true
+			end
+		end
+		check("30 stud teleport: old pos at 0.6s not flagged", not flagged)
+		check("old pos ignored (untrusted)", not MovementLogic.isTrusted(t, 1.6))
+		eq("base still dest", (MovementLogic.rollbackTarget(t) :: any).x, 30)
+		check("then dest arrives ok", not MovementLogic.observe(t, at(30), 1.65, WALK, false))
+		check("trusted at dest", MovementLogic.isTrusted(t, 1.65))
+		-- 0.6 秒たった時点の古い位置ひとつだけ
+		local u = tp()
+		check("single old pos at +0.6s not flagged", not MovementLogic.observe(u, at(9.6), 1.6, WALK, false))
+		check("single old pos at +1.4s not flagged", not MovementLogic.observe(u, at(14), 2.4, WALK, false))
+		-- 猶予が終わっても元の位置の近くに居続けたら、ふつうに弾く
+		check("after grace far old pos flagged", MovementLogic.observe(u, at(-10), 1 + cfg.TeleportGrace + 0.01, WALK, false))
+		-- テレポート先の向こう側（元の位置より遠い）へ瞬間移動したら、猶予中でも弾く
+		local c = tp()
+		check("cheat beyond dest flagged in grace", MovementLogic.observe(c, at(100), 1 + DT, WALK, false))
+		eq("rolled back to dest", (MovementLogic.rollbackTarget(c) :: any).x, 30)
 	end
 end

@@ -1,11 +1,12 @@
 --!strict
 -- 移動距離のチェック（テレポート対策。docs/game-spec.md §11）。判定は Shared/MovementLogic（Lune でテスト）。
 -- 毎フレーム HumanoidRootPart の位置を観測し、時間に応じてたまる「動ける距離」を超えて動いたら
--- 最後に信頼できた位置へ PivotTo で戻し、しばらく投げ（ThrowService）と拾い（RoundService → ItemSpawnService）を無視する。
+-- しばらく投げ（ThrowService）と拾い（RoundService → ItemSpawnService）を無視する。大きく超えたとき（約1.5秒分）だけ
+-- 最後に信頼できた位置へ PivotTo で戻す（戻したあと RollbackGrace 秒は、遅れて届いた古い位置で弾き直さない）。
 -- 戻すのは1人 RollbackMinInterval 秒に1回まで（戻している間も投げ・拾いは無視したまま）。
 -- 調べない: ラグドール中・落下中（RagdollService が setIncapacitatedCheck で渡す）、キャラ出現。
 -- サーバーのテレポート（RagdollService.teleport → teleported）: 基準をすぐテレポート先にし、
---   TeleportGrace 秒はテレポート先から離れた位置を古い位置の遅延として無視する（MovementLogic.teleport）。
+--   TeleportGrace 秒はテレポート先よりテレポート前の位置に近い位置を古い位置の遅延として無視する（MovementLogic.teleport）。
 -- 調べ続けて速さを上乗せ: 起き上がり・落下から戻った直後、歩きのボヨンパッド（GimmickService）。
 -- このモジュールはほかのサービスを require しない（循環を避けるため）。
 
@@ -111,14 +112,21 @@ function MovementService.exempt(player: Player, seconds: number?)
 	end
 end
 
--- サーバーが position へテレポートした（RagdollService.teleport が PivotTo の直後に呼ぶ）。
+-- サーバーが from から position へテレポートした（RagdollService.teleport が PivotTo の直後に呼ぶ。from は PivotTo 前の位置）。
 -- 基準をすぐテレポート先にする。調べない時間は作らない
-function MovementService.teleported(player: Player, position: Vector3)
+function MovementService.teleported(player: Player, position: Vector3, from: Vector3?)
 	local e = getEntry(player)
 	if e then
 		local _, humanoid = getRootAndHumanoid(player)
 		local walkSpeed = if humanoid then humanoid.WalkSpeed else cfg.MinWalkSpeed
-		MovementLogic.teleport(e.tracker, os.clock(), { x = position.X, y = position.Y, z = position.Z }, walkSpeed)
+		local fromPos = if from then { x = from.X, y = from.Y, z = from.Z } else nil
+		MovementLogic.teleport(
+			e.tracker,
+			os.clock(),
+			{ x = position.X, y = position.Y, z = position.Z },
+			walkSpeed,
+			fromPos
+		)
 	end
 end
 

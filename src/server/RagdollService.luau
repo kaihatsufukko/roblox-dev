@@ -278,13 +278,14 @@ function RagdollService.teleport(player: Player, cf: CFrame)
 	if not character or not root then
 		return
 	end
+	local from = root.Position -- PivotTo 前の位置（遅れて届く古い位置の判定に使う）
 	character:PivotTo(cf)
 	root.AssemblyLinearVelocity = Vector3.zero
 	root.AssemblyAngularVelocity = Vector3.zero
 	local s = getStatus(player)
 	s.lastPos = root.Position
 	s.teleportGen += 1
-	MovementService.teleported(player, root.Position)
+	MovementService.teleported(player, root.Position, from)
 end
 
 function RagdollService.randomSpawnCFrame(): CFrame

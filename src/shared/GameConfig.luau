@@ -271,6 +271,11 @@ GameConfig.Monetization = {
 	PurchaseLogStoreName = "PurchaseLog",
 	PurchaseLogAttempts = 3, -- 書き込みに失敗したらやり直す回数（購入は取り消さない）
 	PurchaseLogRetryDelay = 5, -- やり直す間隔（秒）
+	-- Game Pass の購入直後の確認（PassChecker.confirmPurchase）。反映が遅れて false が続いても NotOwned に決めない
+	PassConfirmAttempts = 5, -- まず PassConfirmRetryDelay 秒おきにこの回数聞く
+	PassConfirmRetryDelay = 5,
+	-- それでも true にならなければ Unknown のまま、この間隔（秒）をあけて聞き直す（終わっても Unknown のまま）
+	PassConfirmLateDelays = { 30, 60, 120, 240 } :: { number },
 }
 
 -- ショップ（ui-spec.md §2）。価格は ShopCatalog（economy-and-shop.md の確定値）
@@ -335,20 +340,27 @@ GameConfig.Tutorial = {
 }
 
 -- §11 移動距離のチェック（テレポート対策。MovementLogic / MovementService）
--- 「動ける距離」を 経過時間 × (WalkSpeed × SpeedFactor + 上乗せ) ずつためる（上限 その速さ × BankSeconds + Slack）。
--- 水平に動いた分を引き、足りなければ最後に信頼できた位置へ戻して、FlagSeconds の間 投げ・拾いを無視
+-- 「動ける距離」を 経過時間 × (WalkSpeed × SpeedFactor + 上乗せ) ずつためる。1回でたまる量の上限は
+-- max(上限, dt × 速さ + Slack)（サーバーが止まった分はまるごと認める）。水平に動いた分を引き、
+--   ・その速さ × BankSeconds + Slack を超えたら OverBankUntrustSeconds の間 投げ・拾いを無視するだけ
+--   ・その速さ × RollbackBankSeconds + Slack を超えたら最後に信頼できた位置へ戻して、FlagSeconds の間 投げ・拾いを無視
 GameConfig.Movement = {
 	MinWalkSpeed = 16, -- WalkSpeed がこれより小さくても（Countdown のロック直後など）この速さまでは許す
 	SpeedFactor = 1.25,
 	Slack = 6, -- たまる上限の余裕（studs）。通信の揺れ・段差の押し出しなど
-	BankSeconds = 0.6, -- たまる上限（秒ぶん）。通信の遅れでまとめて届いた移動はこの範囲で吸収する
-	FlagSeconds = 2.0, -- 怪しい移動のあと、投げ・拾いを無視する秒数
+	BankSeconds = 0.6, -- 投げ・拾いを受け付ける上限（秒ぶん。WalkSpeed 16 で 18 stud）
+	OverBankUntrustSeconds = 1.0, -- BankSeconds 分を超えて動いたあと、投げ・拾いを無視する秒数（引き戻さない）
+	-- 引き戻す上限（秒ぶん。WalkSpeed 16 で 36 stud）。通信が止まってまとめて届いた移動はこの範囲なら引き戻さない
+	RollbackBankSeconds = 1.5,
+	FlagSeconds = 2.0, -- 引き戻したあと、投げ・拾いを無視する秒数
+	-- 引き戻したあと、この秒数は「戻す先より弾いた位置に近い位置」を遅れて届いた古い位置として無視する（弾き直さない）
+	RollbackGrace = 1.0,
 	-- 1回の観測で BigStepDistance stud を超えて動いたら（弾かなくても）BigStepUntrustSeconds 秒は投げ・拾いを無視する
 	BigStepDistance = 15,
 	BigStepUntrustSeconds = 0.5,
 	RollbackMinInterval = 0.5, -- 怪しい移動で元の位置へ戻すのは1人この秒数に1回まで
-	-- サーバーのテレポート後: 基準はすぐテレポート先にする。この秒数のあいだ、テレポート先から離れた位置は
-	-- 「古い位置の遅延」として無視し（基準を更新しない・弾かない）、テレポート先の近くの位置だけ受け付ける
+	-- サーバーのテレポート後: 基準はすぐテレポート先にする。この秒数のあいだ、テレポート先よりテレポート前の位置に
+	-- 近い位置は「古い位置の遅延」として無視する（基準を更新しない・弾かない。その間は投げ・拾いも無視）
 	TeleportGrace = 1.5,
 	SpawnExempt = 1.0, -- キャラ出現（リスポーン）後に調べない秒数（出現位置をサーバーが前もって知らないため）
 	-- 調べ続けるが速さを上乗せする時間（秒）と上乗せ（studs/s）

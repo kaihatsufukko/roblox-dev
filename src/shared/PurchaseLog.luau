@@ -2,7 +2,11 @@
 -- Robux 購入の記録（purchase-grant-spec.md §12.1）。純Luau（Roblox API を直接さわらない）。
 -- MonetizationService が、ProcessReceipt で付与して保存が成功したあとに、別の DataStore「PurchaseLog」に1件書く。
 --
---   - キーは PurchaseId（同じ購入が送り直されても同じキーへの上書きなので増えない）
+-- 付与済みの再送（AlreadyGranted）でも書く（保存のあと Granted を返す前にサーバーが落ちた購入を記録するため。監査 新9）。
+--
+--   - キーは u{userId}_{PurchaseId}（同じ購入が送り直されても同じキーなので増えない。ListKeysAsync の prefix
+--     "u{userId}_" でその人の購入を引ける）
+--   - 再送の記録（resent = true）は、もう記録があれば上書きしない（付与の前後の値が入った最初の記録を残す。merge）
 --   - 中身: ユーザー・購入番号・商品・量（ZENII なら枚数、ブーストなら秒数）・時刻・渡す前と後の残高
 --   - 書けなくても購入は取り消さない（PurchaseGranted のまま）。pcall して警告を出し、間をあけて attempts 回まで
 --   - 返金されても ZENII は引かない（プロデューサー決定。記録だけ）。保存データの版は v4 のまま
@@ -23,11 +27,12 @@ export type Entry = {
 	zeniiAfter: number,
 	boostExpiresBefore: number,
 	boostExpiresAfter: number,
+	resent: boolean?, -- true = 付与済みの再送で書いた記録（前後の値は再送を受けたときの値）
 }
 
 -- ReceiptFlow.GrantInfo（付与の前後の値）から記録を作る
 function PurchaseLog.entry(userId: number, info: { [string]: any }, now: number): Entry
-	return {
+	local e: Entry = {
 		kind = info.kind,
 		userId = userId,
 		purchaseId = info.purchaseId,
@@ -39,6 +44,18 @@ function PurchaseLog.entry(userId: number, info: { [string]: any }, now: number)
 		boostExpiresBefore = info.boostExpiresBefore,
 		boostExpiresAfter = info.boostExpiresAfter,
 	}
+	if info.resent == true then
+		e.resent = true
+	end
+	return e
+end
+
+-- UpdateAsync で書く値。nil = 書かない（再送の記録で、もう記録がある）
+function PurchaseLog.merge(old: any, entry: Entry): Entry?
+	if entry.resent == true and old ~= nil then
+		return nil
+	end
+	return entry
 end
 
 -- 使う DataStore の名前（Studio では _studio 付き）
@@ -46,13 +63,19 @@ function PurchaseLog.storeName(isStudio: boolean): string
 	return DataLogic.storeName(GameConfig.Monetization.PurchaseLogStoreName, isStudio)
 end
 
--- DataStore のキー（PurchaseId そのまま）
+-- DataStore のキー（u{userId}_{PurchaseId}）
 function PurchaseLog.key(entry: Entry): string
-	return entry.purchaseId
+	return `u{entry.userId}_{entry.purchaseId}`
+end
+
+-- その人の記録を ListKeysAsync で引くときの prefix
+function PurchaseLog.userPrefix(userId: number): string
+	return `u{userId}_`
 end
 
 export type WriteDeps = {
-	write: (key: string, entry: Entry) -> (), -- SetAsync（yield してよい。失敗はエラーを投げる）
+	-- UpdateAsync（中で PurchaseLog.merge を使う。yield してよい。失敗はエラーを投げる）
+	write: (key: string, entry: Entry) -> (),
 	wait: (seconds: number) -> (),
 	log: (message: string) -> (), -- warn
 	attempts: number?,

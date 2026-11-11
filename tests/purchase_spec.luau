@@ -478,7 +478,8 @@ return function()
 				and e.zeniiBefore == 120
 				and e.zeniiAfter == 1620
 		)
-		eq("key is PurchaseId", PurchaseLog.key(e), "LOG-1")
+		eq("key is u{userId}_{PurchaseId}", PurchaseLog.key(e), `u{USER}_LOG-1`)
+		eq("user prefix", PurchaseLog.userPrefix(USER), `u{USER}_`)
 		-- DataStore に入れられる形（数値と文字列だけ）
 		local plain = true
 		for k, v in e :: any do
@@ -509,8 +510,41 @@ return function()
 		wf.saveResults = { false }
 		ReceiptFlow.process(receipt(PACK_S, "LOG-3"), depsFor(wf))
 		check("save failed -> no grant info (no log)", #wf.granted == 0)
-		ReceiptFlow.process(receipt(PACK_M, "LOG-1"), depsFor(w))
-		check("already granted resend -> no second log", #w.granted == 1)
+		-- 付与済みの再送（AlreadyGranted）: 渡さない（onGranted は呼ばない）が、記録は書く（監査 新9）
+		local resent: { any } = {}
+		local dr = depsFor(w)
+		dr.onAlreadyGranted = function(_p: any, i: any)
+			table.insert(resent, i)
+		end
+		local zBefore = w.profile.zenii
+		local dResend, whyResend = ReceiptFlow.process(receipt(PACK_M, "LOG-1"), dr)
+		check("already granted resend -> Granted, no second grant", dResend == "Granted" and whyResend == "already_granted" and #w.granted == 1)
+		eq("resend: zenii unchanged", w.profile.zenii, zBefore)
+		check("AlreadyGranted -> log info", #resent == 1 and resent[1].purchaseId == "LOG-1" and resent[1].resent == true)
+		local er = PurchaseLog.entry(USER, resent[1], NOW + 9)
+		check("resend entry fields", er.product == "pack_m" and er.amount == 1500 and er.resent == true and er.zeniiAfter == zBefore)
+		eq("resend key same as original", PurchaseLog.key(er), PurchaseLog.key(e))
+		-- 再送の記録は、もう記録があれば上書きしない。なければ書く
+		check("merge: resend keeps original", PurchaseLog.merge(e, er) == nil)
+		check("merge: resend written when missing", PurchaseLog.merge(nil, er) == er)
+		check("merge: normal entry always written", PurchaseLog.merge(er, e) == e)
+		check("normal entry has no resent flag", e.resent == nil)
+		-- onAlreadyGranted が壊れても Granted
+		local db = depsFor(w)
+		db.onAlreadyGranted = function()
+			error("log broke")
+		end
+		eq("AlreadyGranted log error still Granted", (ReceiptFlow.process(receipt(PACK_M, "LOG-1"), db)), "Granted")
+		-- ブーストの再送
+		local wr = newWorld()
+		ReceiptFlow.process(receipt(BOOST, "LOG-5"), depsFor(wr))
+		local rb: { any } = {}
+		local dbo = depsFor(wr)
+		dbo.onAlreadyGranted = function(_p: any, i: any)
+			table.insert(rb, i)
+		end
+		ReceiptFlow.process(receipt(BOOST, "LOG-5"), dbo)
+		check("boost resend logged", #rb == 1 and rb[1].kind == "boost" and rb[1].amount == GameConfig.Monetization.BoostDurationSeconds)
 
 		-- 書き込み: 成功
 		local writes: { { key: string, entry: any } } = {}
@@ -533,7 +567,7 @@ return function()
 				end,
 			}
 		end
-		check("write ok", PurchaseLog.write(e, wdeps({})) == true and #writes == 1 and writes[1].key == "LOG-1" and #logs == 0)
+		check("write ok", PurchaseLog.write(e, wdeps({})) == true and #writes == 1 and writes[1].key == `u{USER}_LOG-1` and #logs == 0)
 		-- 失敗してもエラーを外に出さない。警告を出して 3 回までやり直す
 		table.clear(writes)
 		check("write error then ok", PurchaseLog.write(e, wdeps({ "error", "error" })) == true and #writes == 1 and waits == 2 and #logs == 2)
@@ -913,11 +947,39 @@ return function()
 		eq("late false keeps Owned", c5:state(P, "neon_set"), "Owned")
 		check("confirm again when Owned -> not new, no call", c5:confirmPurchase(P, "neon_set") == false and l5.calls == 2)
 
-		-- wasPurchased だけでは Owned にしない: Roblox が false なら（やり直しても false）NotOwned
-		local c5b, l5b = setup({ false, false, false, false, false })
+		-- wasPurchased だけでは Owned にしない。購入直後に Roblox が false を返し続けても NotOwned に決めず Unknown のまま（監査 新8）
+		local mcfg = GameConfig.Monetization
+		local firstN, lateN = mcfg.PassConfirmAttempts, #mcfg.PassConfirmLateDelays
+		local allFalse = {}
+		for _ = 1, firstN + lateN do
+			table.insert(allFalse, false)
+		end
+		local c5b: any, l5b = setup(allFalse)
+		local waited: { number } = {}
+		c5b.deps.wait = function(s: number)
+			l5b.waits += 1
+			table.insert(waited, s)
+			-- 聞き直している間に別の確認（refresh）の false が来ても書かない
+			c5b:checkOnce(P, "neon_set")
+		end
 		check("confirm all false -> not owned", c5b:confirmPurchase(P, "neon_set") == false)
-		eq("all false -> NotOwned", c5b:state(P, "neon_set"), "NotOwned")
-		check("5 attempts, 4 waits", l5b.calls == 5 and l5b.waits == 4)
+		eq("purchase then all false -> still Unknown (not NotOwned)", c5b:state(P, "neon_set"), "Unknown")
+		eq("waits: 4 short + late", #waited, firstN - 1 + lateN)
+		eq("late delay 1 = 30s", waited[firstN], 30)
+		eq("late delay 2 = 60s", waited[firstN + 1], 60)
+		check("late delays grow", waited[firstN + lateN - 1] > waited[firstN])
+		-- 遅れて true になったら Owned（beforeOwned も通る）
+		local slow = {}
+		for _ = 1, firstN + 1 do
+			table.insert(slow, false)
+		end
+		table.insert(slow, true)
+		local c5g, l5g = setup(slow)
+		local before = false
+		check("false x6 then true at late recheck -> newly owned", c5g:confirmPurchase(P, "neon_set", function()
+			before = true
+		end) == true)
+		check("late owned -> Owned + beforeOwned", c5g:state(P, "neon_set") == "Owned" and before and l5g.calls == firstN + 2)
 
 		-- 失敗・false のあとで true（反映の遅れ）: 待ってやり直して Owned。その間は Unknown
 		local seen: { string } = {}

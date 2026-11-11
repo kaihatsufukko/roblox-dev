@@ -232,7 +232,14 @@ local function writePurchaseLog(userId: number, info: ReceiptFlow.GrantInfo)
 	task.spawn(function()
 		PurchaseLog.write(entry, {
 			write = function(key: string, value: PurchaseLog.Entry)
-				getPurchaseLogStore():SetAsync(key, value, { userId })
+				-- 再送の記録は、もう記録があれば上書きしない（PurchaseLog.merge が nil を返すと書かない）
+				getPurchaseLogStore():UpdateAsync(key, function(old: any)
+					local merged = PurchaseLog.merge(old, value)
+					if merged == nil then
+						return nil
+					end
+					return merged, { userId }
+				end)
 			end,
 			wait = function(seconds: number)
 				task.wait(seconds)
@@ -301,6 +308,10 @@ function MonetizationService.processReceipt(receipt: { [string]: any }): Enum.Pr
 		end,
 		products = MonetizationLogic.productTable(),
 		onGranted = onReceiptGranted,
+		-- 付与済みの再送も記録する（保存のあと Granted を返す前に落ちた購入。監査 新9）
+		onAlreadyGranted = function(player: any, info: ReceiptFlow.GrantInfo)
+			writePurchaseLog(player.UserId, info)
+		end,
 		onReverted = function(player: any, profile)
 			if isPresent(player) then
 				player:SetAttribute("Zenii", profile.zenii)

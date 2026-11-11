@@ -9,6 +9,7 @@
 --   - 購入の知らせ（wasPurchased）だけでは Owned にしない。confirmPurchase で Roblox に聞き直して true のときだけ
 --   - 所持は保存データに書かない（毎回 Roblox に聞く。§4.3）
 
+local GameConfig = require("./GameConfig")
 local MonetizationLogic = require("./MonetizationLogic")
 
 local PassChecker = {}
@@ -23,7 +24,9 @@ export type Deps = {
 	onChecked: ((player: any, key: string) -> ())?,
 	attempts: number?, -- 既定 3
 	retryDelay: number?, -- 既定 5
-	confirmAttempts: number?, -- 購入の確認の回数（既定 5）
+	confirmAttempts: number?, -- 購入の確認の回数（既定 GameConfig.Monetization.PassConfirmAttempts）
+	confirmRetryDelay: number?, -- その間隔（既定 GameConfig.Monetization.PassConfirmRetryDelay）
+	confirmLateDelays: { number }?, -- そのあと聞き直す間隔（既定 GameConfig.Monetization.PassConfirmLateDelays）
 }
 
 export type Checker = typeof(setmetatable(
@@ -114,8 +117,10 @@ end
 --   - もう Owned / 仮 ID: 何もしない（false）
 --   - 確かめている間は Unknown（前が NotOwned でも。onChecked で知らせる）。ほかの確認（refresh）の false は書かない
 --   - true が返ったら beforeOwned（あれば）を呼んでから Owned にして onChecked、true（＝今買えた）を返す
---   - 失敗・false なら retryDelay 秒あけて confirmAttempts 回（既定 5）まで。反映が遅れて false が来ることがあるため
---   - 最後まで true にならなければ: 一度でも false が返っていれば NotOwned、全部失敗なら Unknown のまま（あとで refresh）
+--   - 失敗・false なら confirmRetryDelay 秒あけて confirmAttempts 回（既定 5）まで。反映が遅れて false が来ることがあるため
+--   - それでも true にならなければ、confirmLateDelays（既定 30・60・120・240 秒）の間隔をあけて聞き直す（監査 新8）
+--   - 最後まで true にならなければ Unknown のまま（false が続いても NotOwned に決めない。払ったのに使えなくなるのを防ぐ）
+--   - 聞き直している間も「確認中」なので、ほかの確認（refresh）の false は書かない
 -- yield するので task.spawn で呼ぶ。同じ人・同じキーで確認中なら何もしない（false）
 function PassChecker.confirmPurchase(self: Checker, player: any, key: string, beforeOwned: (() -> ())?): boolean
 	local id = self.deps.passId(key)
@@ -142,23 +147,29 @@ function PassChecker.confirmPurchase(self: Checker, player: any, key: string, be
 		end
 	end
 	notify()
-	local attempts = self.deps.confirmAttempts or 5
-	local sawFalse = false
-	local owned = false
+	local mcfg = GameConfig.Monetization
+	local attempts = self.deps.confirmAttempts or mcfg.PassConfirmAttempts
+	local delay = self.deps.confirmRetryDelay or mcfg.PassConfirmRetryDelay
+	-- 聞く前に待つ秒数の並び（1回目は待たない）
+	local delays: { number } = {}
 	for attempt = 1, attempts do
-		if not self.deps.isPresent(player) then
+		table.insert(delays, if attempt == 1 then 0 else delay)
+	end
+	for _, d in self.deps.confirmLateDelays or mcfg.PassConfirmLateDelays do
+		table.insert(delays, d)
+	end
+	local owned = false
+	for _, d in delays do
+		if d > 0 then
+			self.deps.wait(d)
+		end
+		if not self.deps.isPresent(player) or self.confirming[player] == nil then
 			break
 		end
 		local okCall, ok, owns = pcall(self.deps.ownsAsync, player, id)
-		if okCall and ok then
-			if owns == true then
-				owned = true
-				break
-			end
-			sawFalse = true
-		end
-		if attempt < attempts then
-			self.deps.wait(self.deps.retryDelay or 5)
+		if okCall and ok and owns == true then
+			owned = true
+			break
 		end
 	end
 	local after = self.confirming[player]
@@ -176,9 +187,7 @@ function PassChecker.confirmPurchase(self: Checker, player: any, key: string, be
 		notify()
 		return true
 	end
-	if sawFalse and self:cached(player, key) == nil then
-		setCache(self, player, key, false)
-	end
+	-- false が続いても NotOwned にしない（Unknown のまま）
 	notify()
 	return false
 end
