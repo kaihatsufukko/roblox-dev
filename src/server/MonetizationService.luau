@@ -128,8 +128,26 @@ end
 -- （Loading / WaitingLock / Failed / Lost では SessionDataService が何もしない）。
 -- ZENII を足すのと 0 に戻すのは同じプロフィールへの同時の書き換えなので、保存に失敗しても二重にはならない
 -- （次の保存で両方一緒に書かれる。一度も書けなければ DataStore 側は精算前のままで、次のセッションで1回だけ精算される）
-local function settlePassBonus(player: Player, state: MonetizationLogic.PassState, save: boolean)
-	local granted, changed = SessionDataService.settlePendingPassBonus(player, state)
+-- 捨てたいのにプロフィールが使えず捨てられなかった人（データの読み込み中に買ったとき。監査 7a2d3ab 低2）。
+-- 次にプロフィールが使えたときの精算で、精算より先に捨てる（MonetizationLogic.passBonusSteps）
+local discardMarks: { [Player]: boolean } = {}
+
+-- discard = 貯めた差額を捨てる（使えなければ印を付けて、読み込めたときに捨てる）。
+-- 購入の確認中は Owned でも払わずに捨てる（どの確認が Owned を書いても同じ扱い。監査 7a2d3ab 低1）
+local function settlePassBonus(player: Player, state: MonetizationLogic.PassState, save: boolean, discard: boolean?)
+	local steps, keepMark = MonetizationLogic.passBonusSteps(
+		SessionDataService.get(player) ~= nil,
+		state,
+		checker:isConfirming(player, "double_pass"),
+		discard == true or discardMarks[player] == true
+	)
+	discardMarks[player] = if keepMark then true else nil
+	local granted, changed = 0, false
+	for _, step in steps do
+		local g, c = SessionDataService.settlePendingPassBonus(player, step)
+		granted += g
+		changed = changed or c
+	end
 	if granted > 0 then
 		print(`[MonetizationService] 2倍パスの差額を付与 {player.UserId}: {granted}`)
 	end
@@ -250,6 +268,8 @@ end
 -- RewardService から: 2倍パスが「わからない」まま報酬を渡したので、差額（shortfall）を貯める。
 -- 所持がもう確定していればその場で精算する（保存は呼んだ側の報酬の保存でまとめて行う）。待たない
 function MonetizationService.recordUnknownPassReward(player: Player, shortfall: number)
+	-- 捨てる印が残っていれば、今回の差額を足す前に捨てる（今回の分まで捨てないように。印が無ければ何もしない）
+	settlePassBonus(player, "Unknown", false)
 	SessionDataService.addPendingPassBonus(player, shortfall)
 	settlePassBonus(player, stateOf(player, "double_pass"), false)
 end
@@ -389,14 +409,16 @@ local function onGamePassPurchased(player: Player, passId: any, wasPurchased: bo
 				local newlyOwned = checker:confirmPurchase(player, key, function()
 					if key == "double_pass" then
 						-- 確認中に「わからない」で貯めた差額は捨てる。Owned を書く直前（確認でも、確認中の refresh でも）か、
-						-- Owned にならずに確認が終わったときに1回だけ呼ばれる（Owned 後の publish・あとの refresh で払わないように）
-						settlePassBonus(player, "NotOwned", true)
+						-- Owned にならずに確認が終わったときに1回だけ呼ばれる（Owned 後の publish・あとの refresh で払わないように）。
+						-- データの読み込み中なら印を付けて、読み込めたときに精算より先に捨てる
+						settlePassBonus(player, "Unknown", true, true)
 					end
 				end, function()
 					if key == "double_pass" then
 						-- 確認を始めた時点で、買う前に貯めた差額を捨てる（確認が長く失敗したあと、あとの refresh で
-						-- Owned になったときに、買う前の分まで払わないように。監査 新8 の残り）
-						settlePassBonus(player, "NotOwned", true)
+						-- Owned になったときに、買う前の分まで払わないように。監査 新8 の残り）。
+						-- データの読み込み中（Loading / WaitingLock）なら印を付けて、読み込めたときに精算より先に捨てる（監査 7a2d3ab 低2）
+						settlePassBonus(player, "Unknown", true, true)
 					end
 				end)
 				if newlyOwned and isPresent(player) then
@@ -418,6 +440,7 @@ function MonetizationService.start()
 	Players.PlayerAdded:Connect(onPlayerAdded)
 	Players.PlayerRemoving:Connect(function(player)
 		checker:forget(player)
+		discardMarks[player] = nil
 	end)
 	MarketplaceService.PromptGamePassPurchaseFinished:Connect(onGamePassPurchased)
 	MarketplaceService.ProcessReceipt = MonetizationService.processReceipt

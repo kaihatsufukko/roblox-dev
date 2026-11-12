@@ -89,6 +89,29 @@ function MonetizationLogic.settlePendingPassBonus(profile: ProfileLogic.Profile,
 	return 0, true
 end
 
+-- 差額の精算で settlePendingPassBonus に順に渡す state と、「捨てる」印を残すか（監査 7a2d3ab 低1・低2）。
+--   profileReady  プロフィールが使える（Loading / WaitingLock などでは false）
+--   confirming    2倍パスの購入の確認中
+--   discardMarked 捨てたいのにまだ捨てられていない（確認の開始・確認中の分を捨てようとしたときに使えなかった）
+-- プロフィールが使えないときは何もせず、印はそのまま残す。使えるときは印の分を先に捨ててから精算し、印を消す。
+-- 確認中に Owned になっていても払わない（捨てる。確認が自分で Owned を書いたときと同じ扱いにそろえる）
+function MonetizationLogic.passBonusSteps(
+	profileReady: boolean,
+	state: PassState,
+	confirming: boolean,
+	discardMarked: boolean
+): ({ PassState }, boolean)
+	if not profileReady then
+		return {}, discardMarked
+	end
+	local steps: { PassState } = {}
+	if discardMarked then
+		table.insert(steps, "NotOwned")
+	end
+	table.insert(steps, if confirming and state == "Owned" then "NotOwned" else state)
+	return steps, false
+end
+
 -- その PurchaseId をもう付与したか
 function MonetizationLogic.hasPurchase(profile: ProfileLogic.Profile, purchaseId: string): boolean
 	return table.find(profile.purchaseIds, purchaseId) ~= nil
