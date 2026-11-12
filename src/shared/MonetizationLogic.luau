@@ -120,6 +120,34 @@ function MonetizationLogic.saveNowAfterSettle(purchaseDiscard: boolean, step: Pa
 	return purchaseDiscard and step == "NotOwned" and changed
 end
 
+-- 購入で差額を捨てたあとのすぐ保存の「保存待ち」の印（人ごとに1つ。監査 ce8ddbe 低1）。
+-- 保存中にもう一度頼まれても新しく始めず、終わったあとにもう1回だけ保存する（順番に重ならない）
+export type SaveGate = { running: boolean, again: boolean }
+
+function MonetizationLogic.newSaveGate(): SaveGate
+	return { running = false, again = false }
+end
+
+-- すぐ保存を頼む。true = いま始めてよい。false = 保存中なので、終わったあとの1回に回した
+function MonetizationLogic.gateRequest(g: SaveGate): boolean
+	if g.running then
+		g.again = true
+		return false
+	end
+	g.running = true
+	return true
+end
+
+-- 保存が1回終わった。true = 保存中に頼まれていたので、もう1回保存する（印は保存中のまま）
+function MonetizationLogic.gateFinish(g: SaveGate): boolean
+	if g.again then
+		g.again = false
+		return true
+	end
+	g.running = false
+	return false
+end
+
 -- その PurchaseId をもう付与したか
 function MonetizationLogic.hasPurchase(profile: ProfileLogic.Profile, purchaseId: string): boolean
 	return table.find(profile.purchaseIds, purchaseId) ~= nil

@@ -517,6 +517,7 @@ local function tag(parent: Instance, text: string, bg: Color3, fg: Color3, order
 		l.TextSize = box.textSize
 		l.Size = UDim2.fromOffset(0, box.height)
 		l.TextWrapped = true
+		l.TextTruncate = Enum.TextTruncate.AtEnd -- 3行でも入らないときだけ … を出す
 		local limit = Instance.new("UISizeConstraint")
 		limit.MaxSize = Vector2.new(maxWidth, math.huge)
 		limit.Parent = l

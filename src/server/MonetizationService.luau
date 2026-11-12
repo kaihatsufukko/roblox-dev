@@ -133,6 +133,29 @@ end
 -- 次にプロフィールが使えたときの精算で、精算より先に捨てる（MonetizationLogic.passBonusSteps）
 local discardMarks: { [Player]: boolean } = {}
 
+-- 購入で捨てたあとのすぐ保存。人ごとに「保存待ち」の印を1つ持ち、保存中は新しく始めない
+-- （終わったあとに頼まれていたらもう1回だけ保存する。監査 ce8ddbe 低1）
+local saveGates: { [Player]: MonetizationLogic.SaveGate } = setmetatable({}, { __mode = "k" }) :: any
+
+local function requestSaveNow(player: Player)
+	local gate = saveGates[player]
+	if not gate then
+		gate = MonetizationLogic.newSaveGate()
+		saveGates[player] = gate
+	end
+	if not MonetizationLogic.gateRequest(gate) then
+		return
+	end
+	task.spawn(function()
+		repeat
+			local ok, err = pcall(DataService.saveNow, player)
+			if not ok then
+				warn(`[MonetizationService] すぐ保存に失敗 {player.UserId}: {err}`)
+			end
+		until not MonetizationLogic.gateFinish(gate)
+	end)
+end
+
 -- discard = 貯めた差額を捨てる（使えなければ印を付けて、読み込めたときに捨てる）。
 -- 購入の確認中は Owned でも払わずに捨てる（どの確認が Owned を書いても同じ扱い。監査 7a2d3ab 低1）
 local function settlePassBonus(player: Player, state: MonetizationLogic.PassState, save: boolean, discard: boolean?)
@@ -154,7 +177,7 @@ local function settlePassBonus(player: Player, state: MonetizationLogic.PassStat
 	end
 	if saveNow then
 		-- 購入のために捨てた: まとめ保存を待たずに裏ですぐ書く（失敗したら DataService がまとめ保存の印を付け直す。監査 1da0dff 低1）
-		task.spawn(DataService.saveNow, player)
+		requestSaveNow(player)
 	end
 	if granted > 0 then
 		print(`[MonetizationService] 2倍パスの差額を付与 {player.UserId}: {granted}`)

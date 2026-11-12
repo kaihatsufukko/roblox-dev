@@ -74,7 +74,9 @@ return function()
 			"service uses saveNowAfterSettle",
 			string.find(src, "MonetizationLogic.saveNowAfterSettle(discardMarked or confirming, step, c)", 1, true) ~= nil
 		)
-		check("service saves in background", string.find(src, "task.spawn(DataService.saveNow, player)", 1, true) ~= nil)
+		-- 監査 ce8ddbe 低1: 直接 spawn せず、人ごとの保存待ちの印（requestSaveNow）経由で裏で保存する
+		check("service saves in background via gate", string.find(src, "requestSaveNow(player)", 1, true) ~= nil)
+		check("saveNow runs in spawned task", string.find(src, "pcall(DataService.saveNow, player)", 1, true) ~= nil)
 		check("batch save kept", string.find(src, "DataService.markDirty(player)", 1, true) ~= nil)
 	end
 
