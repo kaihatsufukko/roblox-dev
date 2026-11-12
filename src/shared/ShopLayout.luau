@@ -117,12 +117,12 @@ function ShopLayout.geometry(viewW: number, viewH: number): Geometry
 	}
 end
 
--- 一覧の太いスクロールバー（スマホ横向きは「下にもある」と分かるように太くする）
 -- 窓の大きさが変わったあと、一覧を作り直す必要があるか（向き・高さの区分・カード幅が1px超変わったとき）
 function ShopLayout.needsRelayout(old: Geometry, new: Geometry): boolean
 	return new.short ~= old.short or new.portrait ~= old.portrait or math.abs(new.cardInnerWidth - old.cardInnerWidth) > 1
 end
 
+-- 一覧の太いスクロールバー（スマホ横向きは「下にもある」と分かるように太くする）
 function ShopLayout.scrollBarThickness(short: boolean): number
 	return if short then 12 else 8
 end
@@ -251,6 +251,8 @@ function ShopLayout.tagBox(text: string, maxWidth: number, baseSize: number, sca
 	if size ~= box.textSize then
 		n = lines
 	end
+	-- 1文字ずつの見積もり（wrapTail）が 4 行以上でも、札は最後の手段の 3 行まで（監査 1da0dff 低2）
+	n = math.min(n, ShopLayout.FallbackNameLines)
 	return {
 		textSize = size,
 		height = math.max(ShopLayout.TagBaseHeight, n * ShopLayout.lineHeight(size)),

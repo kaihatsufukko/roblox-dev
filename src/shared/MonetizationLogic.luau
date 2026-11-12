@@ -112,6 +112,14 @@ function MonetizationLogic.passBonusSteps(
 	return steps, false
 end
 
+-- 精算の1手（step）のあと、まとめ保存を待たずに裏ですぐ保存するか（監査 1da0dff 低1）。
+-- 購入のために捨てた（purchaseDiscard = 捨てる指示・捨てる印・購入の確認中）ときに、実際に捨てた（changed）ときだけ。
+-- まとめ保存の前に落ちると DataStore に買う前の差額が残り、次のセッションの参加時の確認（Owned）で払われてしまうため。
+-- ふつうの NotOwned で捨てたとき・Owned で払ったときは今まで通りまとめ保存
+function MonetizationLogic.saveNowAfterSettle(purchaseDiscard: boolean, step: PassState, changed: boolean): boolean
+	return purchaseDiscard and step == "NotOwned" and changed
+end
+
 -- その PurchaseId をもう付与したか
 function MonetizationLogic.hasPurchase(profile: ProfileLogic.Profile, purchaseId: string): boolean
 	return table.find(profile.purchaseIds, purchaseId) ~= nil

@@ -10,7 +10,8 @@
 --     所持は保存データに書かない（毎回 Roblox に聞く。§4.3）。わからない間に必要になったら裏で確認し直す（待たない）
 --   - 2倍パスが「わからない」: ブーストの購入画面は出さない、報酬の倍率は「持っていない」扱い（Heartbeat の中なので待たない。監査 2-2）。
 --     そのラウンドの差額は pendingPassBonus に貯め、あとで Owned と確定したら ZENII に足し、NotOwned なら捨てる
---     （購入の確認を始めたときに捨て、確認中に貯まった分も捨てる。確認のあとの refresh で Owned になっても払わない）
+--     （購入の確認を始めたときに捨て、確認中に貯まった分も捨てる。確認のあとの refresh で Owned になっても（確認中に貯まった分は）払わない。
+--     購入で捨てたら裏ですぐ保存する。前のセッションの差額が次のセッションで払われないように。監査 1da0dff 低1）
 --   - ネオンスキンセットが「わからない」: 装備は "checking"、購入画面も "checking"、見た目は元のまま（保存した装備は消さない）
 --   - ProcessReceipt（30分ブースト・ZENIIパック）: ReceiptFlow.process。PurchaseId をプロフィールに記録して二重付与しない。
 --     データの読み込み中は最大 ReceiptDataWaitMax 秒待つ。すぐ保存（DataService.saveNow）が成功してから PurchaseGranted、
@@ -135,18 +136,25 @@ local discardMarks: { [Player]: boolean } = {}
 -- discard = 貯めた差額を捨てる（使えなければ印を付けて、読み込めたときに捨てる）。
 -- 購入の確認中は Owned でも払わずに捨てる（どの確認が Owned を書いても同じ扱い。監査 7a2d3ab 低1）
 local function settlePassBonus(player: Player, state: MonetizationLogic.PassState, save: boolean, discard: boolean?)
+	local confirming = checker:isConfirming(player, "double_pass")
+	local discardMarked = discard == true or discardMarks[player] == true
 	local steps, keepMark = MonetizationLogic.passBonusSteps(
 		SessionDataService.get(player) ~= nil,
 		state,
-		checker:isConfirming(player, "double_pass"),
-		discard == true or discardMarks[player] == true
+		confirming,
+		discardMarked
 	)
 	discardMarks[player] = if keepMark then true else nil
-	local granted, changed = 0, false
+	local granted, changed, saveNow = 0, false, false
 	for _, step in steps do
 		local g, c = SessionDataService.settlePendingPassBonus(player, step)
 		granted += g
 		changed = changed or c
+		saveNow = saveNow or MonetizationLogic.saveNowAfterSettle(discardMarked or confirming, step, c)
+	end
+	if saveNow then
+		-- 購入のために捨てた: まとめ保存を待たずに裏ですぐ書く（失敗したら DataService がまとめ保存の印を付け直す。監査 1da0dff 低1）
+		task.spawn(DataService.saveNow, player)
 	end
 	if granted > 0 then
 		print(`[MonetizationService] 2倍パスの差額を付与 {player.UserId}: {granted}`)
