@@ -280,6 +280,8 @@ ShopCatalog.SkinLooks = {
 | 飾り | 白 (255,255,255) `Neon` の小さい球（星）直径 0.24 を、斜め 4 か所（本体比。§3.3 の余白の中）（4） | `CanCollide` / `CanQuery` / `CanTouch` は false、`Massless`（§3） |
 | Game Pass の id | `GameConfig.Monetization.LimitedSkinPassIds["skin_ball_golden"] = 0` | 公開前にタイラさんと Game Pass を作ったら本当の id を入れる |
 | 値段 | 75 R$ | |
+| ショップの説明文 | 「ボールに Robux 限定の金色のスキン（見た目のみ）」 | cf46ed9 で実装 |
+| 星の並べ方 | 球の上に均等に散らす（正四面体の向き）。はみ出しは本体の箱（外枠）を基準に測るので、球の表面から出ていてよい（§3.3） | cf46ed9 で実装 |
 
 - Game Pass の id が 0 のあいだは**ショップに出さない**（「準備中」）。テストでは、所持あり・なし・返金の3つの状態で付く・付かないを確かめる（§5.3、§10.1）。
 - 名前・色・飾りは `ShopCatalog.SkinLooks`・`ShopCatalog.Entries`・`ShopCatalog.RobuxProducts`・`GameConfig.Monetization.LimitedSkinPassIds` の4か所だけに書く（コードに id を直接書かない）。
