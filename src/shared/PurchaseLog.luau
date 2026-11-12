@@ -5,7 +5,7 @@
 -- 付与済みの再送（AlreadyGranted）でも書く（保存のあと Granted を返す前にサーバーが落ちた購入を記録するため。監査 新9）。
 --
 --   - キーは u{userId}_{PurchaseId}（同じ購入が送り直されても同じキーなので増えない。ListKeysAsync の prefix
---     "u{userId}_" でその人の購入を引ける）
+--     "u{userId}_" でその人の購入を引ける）。50文字を超えるときは PurchaseId を短いハッシュにする（PurchaseLog.key）
 --   - 再送の記録（resent = true）は、もう記録があれば上書きしない（付与の前後の値が入った最初の記録を残す。merge）
 --   - 中身: ユーザー・購入番号・商品・量（ZENII なら枚数、ブーストなら秒数）・時刻・渡す前と後の残高
 --   - 書けなくても購入は取り消さない（PurchaseGranted のまま）。pcall して警告を出し、間をあけて attempts 回まで
@@ -63,9 +63,31 @@ function PurchaseLog.storeName(isStudio: boolean): string
 	return DataLogic.storeName(GameConfig.Monetization.PurchaseLogStoreName, isStudio)
 end
 
--- DataStore のキー（u{userId}_{PurchaseId}）
+-- DataStore のキーの長さの上限（バイト）
+PurchaseLog.MaxKeyLength = 50
+
+-- 文字列の短いハッシュ（16桁の16進。FNV-1a 32bit と djb2 32bit を並べる。同じ文字列なら同じ値）
+function PurchaseLog.shortHash(s: string): string
+	local fnv = 2166136261
+	local djb = 5381
+	for i = 1, #s do
+		local c = string.byte(s, i)
+		fnv = bit32.bxor(fnv, c)
+		-- fnv * 16777619（= 2^24 + 403）を 2^32 で割った余り（double の精度を超えないように分ける）
+		fnv = (bit32.lshift(fnv, 24) + fnv * 403) % 4294967296
+		djb = (djb * 33 + c) % 4294967296
+	end
+	return string.format("%08x%08x", fnv, djb)
+end
+
+-- DataStore のキー（u{userId}_{PurchaseId}）。50文字を超えるときは u{userId}_h{PurchaseId の短いハッシュ}
+-- （同じ PurchaseId なら同じキー。"h" は GUID の文字にないので、ふつうの PurchaseId のキーとは重ならない。監査 D）
 function PurchaseLog.key(entry: Entry): string
-	return `u{entry.userId}_{entry.purchaseId}`
+	local key = `u{entry.userId}_{entry.purchaseId}`
+	if #key <= PurchaseLog.MaxKeyLength then
+		return key
+	end
+	return `u{entry.userId}_h{PurchaseLog.shortHash(tostring(entry.purchaseId))}`
 end
 
 -- その人の記録を ListKeysAsync で引くときの prefix

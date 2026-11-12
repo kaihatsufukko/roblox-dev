@@ -27,6 +27,9 @@ export type Deps = {
 	confirmAttempts: number?, -- 購入の確認の回数（既定 GameConfig.Monetization.PassConfirmAttempts）
 	confirmRetryDelay: number?, -- その間隔（既定 GameConfig.Monetization.PassConfirmRetryDelay）
 	confirmLateDelays: { number }?, -- そのあと聞き直す間隔（既定 GameConfig.Monetization.PassConfirmLateDelays）
+	-- 購入の確認中に refresh を始める間隔の下限（既定 GameConfig.Monetization.PassConfirmRefreshInterval）
+	confirmRefreshInterval: number?,
+	clock: (() -> number)?, -- 秒の時計（既定 os.clock）
 }
 
 export type Checker = typeof(setmetatable(
@@ -35,12 +38,16 @@ export type Checker = typeof(setmetatable(
 		cache: { [any]: { [string]: boolean } },
 		checking: { [any]: { [string]: boolean } },
 		confirming: { [any]: { [string]: boolean } },
+		confirmRefreshAt: { [any]: { [string]: number } }, -- 購入の確認中に refresh を始めた時刻
 	},
 	PassChecker
 ))
 
 function PassChecker.new(deps: Deps): Checker
-	return setmetatable({ deps = deps, cache = {}, checking = {}, confirming = {} }, PassChecker)
+	return setmetatable(
+		{ deps = deps, cache = {}, checking = {}, confirming = {}, confirmRefreshAt = {} },
+		PassChecker
+	)
 end
 
 -- キャッシュの値（true / false / nil）
@@ -73,8 +80,12 @@ function PassChecker.checkOnce(self: Checker, player: any, key: string): boolean
 	if not okCall or not ok then
 		return false -- キャッシュしない（わからないのまま）
 	end
-	if not self.deps.isPresent(player) or self:isConfirming(player, key) then
-		return true -- 購入の確認中は confirmPurchase が書く（ここで true / false を書かない）
+	if not self.deps.isPresent(player) then
+		return true
+	end
+	if self:isConfirming(player, key) and owns ~= true then
+		-- 購入の確認中は false を書かない（confirmPurchase が決める）。true は書く（反映を待たせない。監査 C）
+		return true
 	end
 	setCache(self, player, key, MonetizationLogic.mergePassCheck(self:cached(player, key), owns == true))
 	local f = self.deps.onChecked
@@ -90,6 +101,21 @@ function PassChecker.refresh(self: Checker, player: any, key: string): Monetizat
 	local busy = self.checking[player]
 	if self:state(player, key) ~= "Unknown" or (busy and busy[key]) or not self.deps.isPresent(player) then
 		return self:state(player, key)
+	end
+	if self:isConfirming(player, key) then
+		-- 購入の確認中は、始めるのを confirmRefreshInterval 秒に1回までにする（Unknown の間に何度も聞かない。監査 C）
+		local now = (self.deps.clock or os.clock)()
+		local interval = self.deps.confirmRefreshInterval or GameConfig.Monetization.PassConfirmRefreshInterval
+		local at = self.confirmRefreshAt[player]
+		if at == nil then
+			at = {}
+			self.confirmRefreshAt[player] = at
+		end
+		local last = at[key]
+		if last ~= nil and now - last < interval then
+			return self:state(player, key)
+		end
+		at[key] = now
 	end
 	if busy == nil then
 		busy = {}
@@ -120,9 +146,17 @@ end
 --   - 失敗・false なら confirmRetryDelay 秒あけて confirmAttempts 回（既定 5）まで。反映が遅れて false が来ることがあるため
 --   - それでも true にならなければ、confirmLateDelays（既定 30・60・120・240 秒）の間隔をあけて聞き直す（監査 新8）
 --   - 最後まで true にならなければ Unknown のまま（false が続いても NotOwned に決めない。払ったのに使えなくなるのを防ぐ）
---   - 聞き直している間も「確認中」なので、ほかの確認（refresh）の false は書かない
+--   - 聞き直している間も「確認中」なので、ほかの確認（refresh）の false は書かない。true は書く（監査 C）。
+--     そのときは次に聞く番で、聞かずに「今買えた」として終える
+--   - onStart（あれば）は確認を始めたとき（Unknown にする前）に1回だけ呼ぶ（監査 新8 の残り: 買う前の差額を捨てる）
 -- yield するので task.spawn で呼ぶ。同じ人・同じキーで確認中なら何もしない（false）
-function PassChecker.confirmPurchase(self: Checker, player: any, key: string, beforeOwned: (() -> ())?): boolean
+function PassChecker.confirmPurchase(
+	self: Checker,
+	player: any,
+	key: string,
+	beforeOwned: (() -> ())?,
+	onStart: (() -> ())?
+): boolean
 	local id = self.deps.passId(key)
 	if not MonetizationLogic.isRealId(id) or self:cached(player, key) == true or not self.deps.isPresent(player) then
 		return false
@@ -136,6 +170,9 @@ function PassChecker.confirmPurchase(self: Checker, player: any, key: string, be
 		return false
 	end
 	confirming[key] = true
+	if onStart then
+		pcall(onStart)
+	end
 	local t = self.cache[player]
 	if t then
 		t[key] = nil -- 確かめている間は Unknown
@@ -164,6 +201,10 @@ function PassChecker.confirmPurchase(self: Checker, player: any, key: string, be
 			self.deps.wait(d)
 		end
 		if not self.deps.isPresent(player) or self.confirming[player] == nil then
+			break
+		end
+		if self:cached(player, key) == true then
+			owned = true -- 待っている間にほかの確認（refresh）が true を書いた
 			break
 		end
 		local okCall, ok, owns = pcall(self.deps.ownsAsync, player, id)
@@ -203,6 +244,7 @@ function PassChecker.forget(self: Checker, player: any)
 	self.cache[player] = nil
 	self.checking[player] = nil
 	self.confirming[player] = nil
+	self.confirmRefreshAt[player] = nil
 end
 
 return PassChecker

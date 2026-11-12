@@ -10,7 +10,7 @@
 --     所持は保存データに書かない（毎回 Roblox に聞く。§4.3）。わからない間に必要になったら裏で確認し直す（待たない）
 --   - 2倍パスが「わからない」: ブーストの購入画面は出さない、報酬の倍率は「持っていない」扱い（Heartbeat の中なので待たない。監査 2-2）。
 --     そのラウンドの差額は pendingPassBonus に貯め、あとで Owned と確定したら ZENII に足し、NotOwned なら捨てる
---     （ここで今買えたときも捨てる）
+--     （ここで今買えたときと、購入の確認を始めたときも捨てる）
 --   - ネオンスキンセットが「わからない」: 装備は "checking"、購入画面も "checking"、見た目は元のまま（保存した装備は消さない）
 --   - ProcessReceipt（30分ブースト・ZENIIパック）: ReceiptFlow.process。PurchaseId をプロフィールに記録して二重付与しない。
 --     データの読み込み中は最大 ReceiptDataWaitMax 秒待つ。すぐ保存（DataService.saveNow）が成功してから PurchaseGranted、
@@ -115,6 +115,7 @@ local checker = PassChecker.new({
 	end,
 	attempts = 3,
 	retryDelay = 5,
+	clock = os.clock,
 })
 
 local function stateOf(player: Player, key: string): MonetizationLogic.PassState
@@ -381,6 +382,12 @@ local function onGamePassPurchased(player: Player, passId: any, wasPurchased: bo
 					if key == "double_pass" then
 						-- 今買えた = それまでは持っていなかった: 「わからない」の間に貯めた差額は捨てる
 						-- （Owned にする前に捨てる。Owned にした後の publish で精算されないように）
+						settlePassBonus(player, "NotOwned", true)
+					end
+				end, function()
+					if key == "double_pass" then
+						-- 確認を始めた時点で、買う前に貯めた差額を捨てる（確認が長く失敗したあと、あとの refresh で
+						-- Owned になったときに、買う前の分まで払わないように。監査 新8 の残り）
 						settlePassBonus(player, "NotOwned", true)
 					end
 				end)

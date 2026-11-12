@@ -281,6 +281,8 @@ GameConfig.Monetization = {
 	PassConfirmRetryDelay = 5,
 	-- それでも true にならなければ Unknown のまま、この間隔（秒）をあけて聞き直す（終わっても Unknown のまま）
 	PassConfirmLateDelays = { 30, 60, 120, 240 } :: { number },
+	-- 購入の確認中に、ほかの確認（PassChecker.refresh）を始めるのは同じ人・同じキーでこの秒数に1回まで（監査 C）
+	PassConfirmRefreshInterval = 30,
 }
 
 -- ショップ（ui-spec.md §2）。価格は ShopCatalog（economy-and-shop.md の確定値）

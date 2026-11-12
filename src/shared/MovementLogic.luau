@@ -11,7 +11,7 @@
 -- ためる「動ける距離」は2つ（同じ速さでたまり、動いた分を両方から引く）:
 --   ・budget（上限 速さ × BankSeconds + Slack。約0.6秒分）: 足りなければ OverBankUntrustSeconds の間 投げと拾いを無視するだけ
 --     （通信が少し止まってまとめて届いた正直な人を引き戻さないため。基準は新しい位置に進める）
---   ・rollbackBudget（上限 速さ × RollbackBankSeconds + Slack。約1.5秒分）: 足りなければ怪しい移動として
+--   ・rollbackBudget（上限 上乗せなしの速さ × RollbackBankSeconds + Slack。約1.5秒分）: 足りなければ怪しい移動として
 --     FlagSeconds の間 投げと拾いを無視し、最後に信頼できた位置（trustedPos）へ戻す（呼び出し側 MovementService が PivotTo）
 -- 1回の観測でたまる量の上限は max(上限, dt × 速さ + Slack)。サーバーが止まった（Heartbeat の間隔が開いた）分はまるごと認める
 --   （サーバーのカクつきで歩いていた全員が弾かれないため。dt はサーバーの時計なのでクライアントは伸ばせない）。
@@ -22,6 +22,7 @@
 --     「テレポート先よりテレポート前の位置（from）に近い位置」をテレポート前の古い位置の遅延として無視する。
 --   ・引き戻し（observe が true を返したとき）: RollbackGrace 秒のあいだ「戻す先より弾いた位置に近い位置」を無視する
 --     （引き戻しがクライアントに届くまでの古い位置で、もう一度弾かない）。
+--   ・どちらも、古い位置から「経過時間 × 速さ + 上限（capacity）」の円の中だけ。それより遠ければふつうに調べる。
 --   無視した観測では基準を更新せず、弾きもしない（ただしその間は isTrusted が false）。
 --   窓が終わっても離れたままなら、ふつうに調べて弾く。
 --
@@ -101,10 +102,12 @@ function MovementLogic.capacity(walkSpeed: number, boostSpeed: number?): number
 	return MovementLogic.rate(walkSpeed, boostSpeed) * cfg.BankSeconds + cfg.Slack
 end
 
--- 引き戻しの上限（studs）。超えたら引き戻す
-function MovementLogic.rollbackCapacity(walkSpeed: number, boostSpeed: number?): number
+-- 引き戻しの上限（studs）。超えたら引き戻す。
+-- パッド・起き上がりの上乗せ（boost）は入れない（上乗せ最大 60 stud/s × 1.5 秒ぶんを一度に使えないように。監査 B）。
+-- 上乗せの間も「たまる速さ」には上乗せが入るので、惰性で動き続けるぶんは観測ごとに足りる
+function MovementLogic.rollbackCapacity(walkSpeed: number, _boostSpeed: number?): number
 	local cfg = GameConfig.Movement
-	return MovementLogic.rate(walkSpeed, boostSpeed) * cfg.RollbackBankSeconds + cfg.Slack
+	return MovementLogic.rate(walkSpeed, 0) * cfg.RollbackBankSeconds + cfg.Slack
 end
 
 -- 水平距離
@@ -168,13 +171,15 @@ local function isStale(tracker: Tracker, p: Vec3, now: number, walkSpeed: number
 	if dest == nil or now >= tracker.ignoreUntil then
 		return false
 	end
-	local from = tracker.ignoreFrom
-	if from then
-		return MovementLogic.horizontalDistance(from, p) < MovementLogic.horizontalDistance(dest, p)
-	end
 	local boostSpeed = if now < tracker.boostUntil then tracker.boostSpeed else 0
 	local elapsed = math.max(now - tracker.ignoreAt, 0)
 	local reach = MovementLogic.capacity(walkSpeed, boostSpeed) + MovementLogic.rate(walkSpeed, boostSpeed) * elapsed
+	local from = tracker.ignoreFrom
+	if from then
+		-- 古い位置の側でも、古い位置から「経過時間 × 速さ + 上限」の円の外は無視しない（監査 A）
+		local dFrom = MovementLogic.horizontalDistance(from, p)
+		return dFrom < MovementLogic.horizontalDistance(dest, p) and dFrom <= reach
+	end
 	return MovementLogic.horizontalDistance(dest, p) > reach
 end
 
