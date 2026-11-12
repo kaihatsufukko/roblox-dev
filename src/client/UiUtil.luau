@@ -360,13 +360,15 @@ end
 
 -- 今の操作の種類 "Pc" / "Touch" / "Gamepad"（最後の入力で決める。docs/tutorial-spec.md §5.1。判定は TutorialLogic）
 -- 表にない入力の種類（Focus・TextInput・None など）のときは、前に表にある種類から決まった結果を使う
-local lastKnownInputKind: string? = nil
+local lastKnownInputKind: string? = TutorialLogic.rememberInputKind(UserInputService:GetLastInputType().Name, nil)
+-- 入力が変わったその場で覚える（inputKind が呼ばれる前に Focus などへ変わっても取りこぼさない）
+UserInputService.LastInputTypeChanged:Connect(function(inputType: Enum.UserInputType)
+	lastKnownInputKind = TutorialLogic.rememberInputKind(inputType.Name, lastKnownInputKind)
+end)
+
 function UiUtil.inputKind(): string
 	local name = UserInputService:GetLastInputType().Name
-	local known = TutorialLogic.knownInputKind(name)
-	if known then
-		lastKnownInputKind = known
-	end
+	lastKnownInputKind = TutorialLogic.rememberInputKind(name, lastKnownInputKind)
 	return TutorialLogic.inputKind(
 		name,
 		UserInputService.TouchEnabled,

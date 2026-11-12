@@ -1402,12 +1402,20 @@ local function build()
 	-- 縦⇔横の向きが変わったとき（Compact のまま。UiUtil の onLayout は Compact/Regular が変わったときしか呼ばない）
 	local camera = Workspace.CurrentCamera
 	if camera then
+		-- 窓をドラッグしている間は作り直さず、0.2秒止まってから1回だけ作り直す
+		local relayoutToken = 0
 		camera:GetPropertyChangedSignal("ViewportSize"):Connect(function()
-			local v = camera.ViewportSize
-			local g = ShopLayout.geometry(v.X, v.Y)
-			if g.short ~= geo.short or g.portrait ~= geo.portrait or math.abs(g.cardInnerWidth - geo.cardInnerWidth) > 1 then
-				applyLayout(layout)
-			end
+			relayoutToken += 1
+			local token = relayoutToken
+			task.delay(0.2, function()
+				if token ~= relayoutToken then
+					return
+				end
+				local v = camera.ViewportSize
+				if ShopLayout.needsRelayout(geo, ShopLayout.geometry(v.X, v.Y)) then
+					applyLayout(layout)
+				end
+			end)
 		end)
 	end
 

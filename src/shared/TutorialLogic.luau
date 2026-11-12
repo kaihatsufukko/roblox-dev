@@ -139,6 +139,11 @@ function TutorialLogic.knownInputKind(lastInputType: any): InputKind?
 	return nil
 end
 
+-- 入力が変わるたびに呼んで「前に表にある種類」を更新する。表にない種類なら previous のまま
+function TutorialLogic.rememberInputKind(lastInputType: any, previous: InputKind?): InputKind?
+	return TutorialLogic.knownInputKind(lastInputType) or previous
+end
+
 -- 端末の種類（§5.1）。引数は Enum の .Name（文字列）と boolean だけ。
 -- previous = 前に表にある種類から決まった結果。表にない種類（Focus・None など）のときはそれをそのまま使う
 -- （ゲームパッドで遊んでいて Alt+Tab すると PC 用に戻る、を防ぐ。監査 2026-11-12）。
