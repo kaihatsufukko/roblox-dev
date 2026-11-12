@@ -191,6 +191,43 @@ function ShopLayout.nameBox(text: string, width: number, baseSize: number, scale
 	return { textSize = baseSize, lines = lines, height = lines * ShopLayout.lineHeight(baseSize), fits = need <= ShopLayout.FallbackNameLines }
 end
 
+---------------------------------------------------------------------------
+-- 札（タグ）。「不足 あと約18ラウンド」のような長い文字が 1 行で幅 155px になり、カード（128px）をはみ出していた。
+-- 札の幅はカードの中身の幅（アイコンがあればその分も引く）までに抑え、入らないときは折り返す／文字を小さくする
+---------------------------------------------------------------------------
+
+ShopLayout.TagPadding = 6 -- 札の UIPadding（左右それぞれ）
+ShopLayout.TagBaseHeight = 28
+ShopLayout.StateIconWidth = 24 + 4 -- 状態の行のアイコン + 間
+
+-- 札の文字が使える幅（maxWidth = 札の最大の幅）
+function ShopLayout.tagMaxWidth(innerWidth: number, hasIcon: boolean): number
+	return math.max(innerWidth - (if hasIcon then ShopLayout.StateIconWidth else 0), 1)
+end
+
+export type TagBox = { textSize: number, height: number, maxWidth: number, wrapped: boolean }
+
+function ShopLayout.tagBox(text: string, maxWidth: number, baseSize: number, scale: number?): TagBox
+	local avail = math.max(maxWidth - ShopLayout.TagPadding * 2, 1)
+	local box = ShopLayout.nameBox(text, avail, baseSize, scale)
+	return {
+		textSize = box.textSize,
+		height = math.max(ShopLayout.TagBaseHeight, box.height),
+		maxWidth = maxWidth,
+		wrapped = box.lines > 1,
+	}
+end
+
+-- アイコン（飾り）を付けるか。付けると札が折り返すなら付けない（札の文字が読めるほうを優先）
+function ShopLayout.stateIconFits(text: string, innerWidth: number, baseSize: number, scale: number?): boolean
+	return not ShopLayout.tagBox(text, ShopLayout.tagMaxWidth(innerWidth, true), baseSize, scale).wrapped
+end
+
+-- 札の幅の見積もり（パディング込み。maxWidth を超えない）
+function ShopLayout.tagWidth(text: string, textSize: number, maxWidth: number): number
+	return math.min(ShopLayout.textWidth(text, textSize) + ShopLayout.TagPadding * 2, maxWidth)
+end
+
 -- 縦に並べた中身の高さから、カードの高さ（UIPadding 上下 + 中身 + 中身の間）
 function ShopLayout.cardHeight(parts: { number }): number
 	local sum = 0

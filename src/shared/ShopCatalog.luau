@@ -88,11 +88,11 @@ ShopCatalog.Entries = {
 	limited("skin_beach_neonnight", "BeachBall", "ネオンナイト・ビーチ", "neon_set"),
 	limited("skin_barrel_neonnight", "Barrel", "ネオンナイト・タル", "neon_set"),
 	limited("skin_crate_neonnight", "Crate", "ネオンナイト・ボックス", "neon_set"),
-	-- 単品限定スキン（Game Pass 75 R$。Game Pass のキー = スキンの id）。中身はオーナーが選ぶ（docs/cosmetic-spec.md §4.3）。
-	-- 下は仮の枠（§4.3.1）。本番にするときは id・物・名前をここ、見た目を SkinLooks、Game Pass を RobuxProducts と
-	-- GameConfig.Monetization.LimitedSkinPassIds で差しかえる（4か所だけ。コードに id は書かない）。
+	-- 単品限定スキン（Game Pass 75 R$。Game Pass のキー = スキンの id）。【決定 2026-11-12】ゴールデンボール 1種
+	-- （docs/cosmetic-spec.md §4.3.1・§12 #4）。名前・色・飾りはここ、SkinLooks、RobuxProducts、
+	-- GameConfig.Monetization.LimitedSkinPassIds の4か所だけに書く（コードに id は書かない）。
 	-- ID が 0 のあいだはショップに出さない（isListed / isRobuxListed）。id に neonnight は使わない
-	limited("skin_ball_limited01", "Ball", "げんていスキン（仮）", "skin_ball_limited01"),
+	limited("skin_ball_golden", "Ball", "ゴールデンボール", "skin_ball_golden"),
 } :: { ShopEntry }
 
 local byId: { [string]: ShopEntry } = {}
@@ -307,19 +307,19 @@ ShopCatalog.RobuxProducts = {
 			return M.NeonSetPassId
 		end,
 	},
-	-- 単品限定スキンの仮の枠（cosmetic-spec.md §4.3.1。key = スキンの id）。付ける処理（CosmeticService）と所持の確認は
+	-- 単品限定スキン: ゴールデンボール（cosmetic-spec.md §4.3.1。key = スキンの id）。付ける処理（CosmeticService）と所持の確認は
 	-- ネオンスキンセットと同じしくみ。売るのもネオンスキンセットと同じ手順（§6.2 手順 4）で granted = true にする
 	{
-		key = "skin_ball_limited01",
+		key = "skin_ball_golden",
 		kind = "GamePass",
 		group = "Limited",
-		displayName = "げんていスキン（仮）",
+		displayName = "ゴールデンボール",
 		priceRobux = 75,
-		description = "ボールに Robux 限定のスキン（見た目のみ）",
+		description = "ボールに Robux 限定の金色のスキン（見た目のみ）",
 		granted = false,
 		hideUntilRealId = true,
 		idOf = function()
-			return M.LimitedSkinPassIds.skin_ball_limited01 or 0
+			return M.LimitedSkinPassIds.skin_ball_golden or 0
 		end,
 	},
 } :: { RobuxProduct }
@@ -557,10 +557,16 @@ ShopCatalog.SkinLooks = {
 		decorations = crateFrame(NEON_YELLOW, "Neon"),
 	},
 
-	-- 単品限定スキンの仮の枠（§4.3.1）。本番の見た目は §3 のルールで足す
-	skin_ball_limited01 = {
-		body = { color = { 255, 195, 40 }, material = "SmoothPlastic" },
-		decorations = {},
+	-- 単品限定スキン（§4.3.1。Game Pass skin_ball_golden）
+	skin_ball_golden = {
+		body = { color = { 255, 195, 40 }, material = "Foil" },
+		decorations = {
+			-- 白い小さい球（星）直径 0.24 を斜めの表面 4 か所に半分うめる（§3.3。外形は各軸 0.2887 + 0.12 = 0.409 < 0.5）
+			ball(0.24, 1, 1, 1, { 255, 255, 255 }, "Neon"),
+			ball(0.24, -1, 1, -1, { 255, 255, 255 }, "Neon"),
+			ball(0.24, 1, -1, -1, { 255, 255, 255 }, "Neon"),
+			ball(0.24, -1, -1, 1, { 255, 255, 255 }, "Neon"),
+		},
 	},
 } :: { [string]: SkinLook }
 

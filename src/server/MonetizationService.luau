@@ -61,7 +61,7 @@ local PASS_IDS: { [string]: () -> number } = {
 }
 local PASS_KEYS = { "double_pass", "neon_set" }
 -- 単品限定スキン（Game Pass のキー = スキンの id。docs/cosmetic-spec.md §4.3）。id はコードに書かず、
--- GameConfig.Monetization.LimitedSkinPassIds のキーから足す（仮の枠 skin_ball_limited01 は ID 0 = いつも NotOwned）
+-- GameConfig.Monetization.LimitedSkinPassIds のキーから足す（ID 0 のあいだは いつも NotOwned）
 local LIMITED_KEYS: { string } = {}
 for skinId in GameConfig.Monetization.LimitedSkinPassIds do
 	table.insert(LIMITED_KEYS, skinId)

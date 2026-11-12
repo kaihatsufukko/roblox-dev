@@ -262,11 +262,11 @@ GameConfig.Monetization = {
 	PackMediumProductId = 0, -- ZENIIパック（中）1,500 ZENII（Developer Product 129 R$）
 	PackLargeProductId = 0, -- ZENIIパック（大）4,000 ZENII（Developer Product 299 R$）
 	NeonSetPassId = 0, -- ネオンスキンセット（Game Pass 199 R$）
-	-- 単品限定スキン（Game Pass 75 R$）。skinId -> ID（中身は未決 ui-spec.md §9 #5、docs/cosmetic-spec.md §4.3）。
+	-- 単品限定スキン（Game Pass 75 R$）。skinId -> ID（docs/cosmetic-spec.md §4.3.1。【決定 2026-11-12】ゴールデンボール 1種）。
 	-- キー = スキンの id = Game Pass のキー（ShopCatalog.Entries の pass・RobuxProducts の key と同じ）。
-	-- skin_ball_limited01 は仮の枠（cosmetic-spec.md §4.3.1）。ID が 0 のあいだはショップに出さない・所持なし
+	-- ID が 0 のあいだはショップに出さない・所持なし。TODO: 公開前に Game Pass を作ったら本物の ID
 	LimitedSkinPassIds = {
-		skin_ball_limited01 = 0,
+		skin_ball_golden = 0,
 	} :: { [string]: number },
 	-- （仮）ProcessReceipt でデータの読み込み（Loading / WaitingLock）を待つ上限（秒）。
 	-- ロック待ちの上限 Data.LockWaitMax（330）より少し長くする（purchase-grant-spec.md §2.3）
@@ -310,7 +310,7 @@ GameConfig.Cosmetic = {
 	-- false にすると全員元の見た目（緊急停止。次に投げた物から）。ショップに出すかは Shop.EffectReady.Skin（別の印）
 	ApplySkins = true,
 	-- 飾りが本体の箱（Size）から片側にはみ出してよい量（studs）。ちらつき防止（cosmetic-spec.md §3.3）。
-	-- オーナーの決定待ち（§12 #1）: 0.03 のまま／0 のどちらに決まっても、この値を変えるだけでよい。
+	-- 【決定 2026-11-12】0.03（§12 #1。「100% 以内」はこの余白込みで読む）。
 	-- 0 にすると「帯」のスキン（§4 の帯 ○）は確かめ（CosmeticLogic.validateLook）で落ち、作り直すまで元の見た目で投げる
 	DecorationMargin = 0.03,
 	MaxDecorations = 12, -- 1スキンの飾りパーツの上限（§8.1。元の木箱の枠と同じ 12）

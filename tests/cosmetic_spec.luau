@@ -27,7 +27,7 @@ local BANDED = {
 	"skin_barrel_neonnight",
 	"skin_crate_neonnight",
 }
-local LIMITED_ID = "skin_ball_limited01"
+local LIMITED_ID = "skin_ball_golden"
 
 local function sortedKeys(t: { [string]: any }): { string }
 	local out = {}
@@ -85,7 +85,7 @@ return function()
 	do
 		local c = GameConfig.Cosmetic
 		eq("ApplySkins = true", c.ApplySkins, true)
-		eq("DecorationMargin = 0.03（§12 #1 決定待ち）", c.DecorationMargin, 0.03)
+		eq("DecorationMargin = 0.03（§12 #1 決定）", c.DecorationMargin, 0.03)
 		eq("MaxDecorations = 12", c.MaxDecorations, 12)
 		eq("MaxTextures = 2", c.MaxTextures, 2)
 		-- EffectReady.Skin は変えない（ショップに出すのは §6.2 手順 3）。neon_set もまだ売らない（手順 4）
@@ -97,7 +97,7 @@ return function()
 	do
 		-- カタログのスキン全部に見た目があり、見た目のキーは全部カタログのスキン
 		eq("SkinLooks keys = catalog skin ids", table.concat(sortedKeys(ShopCatalog.SkinLooks :: any), ","), table.concat(skinIds(), ","))
-		eq("skin count (11 ZENII + 5 neon + 1 limited placeholder)", #skinIds(), 17)
+		eq("skin count (11 ZENII + 5 neon + 1 limited golden)", #skinIds(), 17)
 		-- 今の表は全部ルールどおり
 		local bad = CosmeticLogic.validateAll()
 		local lines = {}
@@ -209,7 +209,7 @@ return function()
 			skin_beach_neonnight = 2,
 			skin_barrel_neonnight = 2,
 			skin_crate_neonnight = 12,
-			skin_ball_limited01 = 0,
+			skin_ball_golden = 4,
 		}
 		local countBad = ""
 		for id, n in counts do
@@ -222,7 +222,39 @@ return function()
 		-- 本体の素材・色（いくつか）
 		eq("mirror is Foil (no Reflectance)", ShopCatalog.SkinLooks.skin_bouncer_mirror.body.material, "Foil")
 		eq("neon ball (ZENII) is Neon", ShopCatalog.SkinLooks.skin_ball_neon.body.material, "Neon")
-		check("limited placeholder body (255,195,40) SmoothPlastic", near3(ShopCatalog.SkinLooks[LIMITED_ID].body.color, { 255, 195, 40 }) and ShopCatalog.SkinLooks[LIMITED_ID].body.material == "SmoothPlastic")
+		-- ゴールデンボール（§4.3.1）: 金色 (255,195,40) Foil、白 (255,255,255) Neon の小さい球 直径 0.24 を斜め 4 か所
+		do
+			local golden = ShopCatalog.SkinLooks[LIMITED_ID]
+			check("golden body (255,195,40) Foil", near3(golden.body.color, { 255, 195, 40 }) and golden.body.material == "Foil")
+			check("golden has no textures", golden.textures == nil or #golden.textures == 0)
+			local decoOk, dirs = true, {}
+			for _, d in golden.decorations do
+				local o = d.offset or { 0, 0, 0 }
+				if d.shape ~= "Ball" or not near3(d.size, { 0.24, 0.24, 0.24 }) or not near3(d.color, { 255, 255, 255 }) or d.material ~= "Neon" or d.rotation ~= nil then
+					decoOk = false
+				end
+				-- 中心は斜めの表面（各軸 ±0.2887 = 半径 0.5）
+				for i = 1, 3 do
+					if not H.near(math.abs(o[i]), 0.2887, 1e-4) then
+						decoOk = false
+					end
+				end
+				dirs[`{math.sign(o[1])},{math.sign(o[2])},{math.sign(o[3])}`] = true
+			end
+			check("golden decorations: white Neon balls d=0.24 on diagonal surface", decoOk)
+			local nDirs = 0
+			for _ in dirs do
+				nDirs += 1
+			end
+			eq("golden decorations: 4 distinct diagonal directions", nDirs, 4)
+			-- 外形は本体の箱の中（余白 0 でも通る。帯ではない）
+			local entry = ShopCatalog.get(LIMITED_ID) :: ShopCatalog.ShopEntry
+			local item = ThrowConfig.getItem(entry.targetItemId) :: ThrowConfig.ItemDef
+			local okZero, whyZero = CosmeticLogic.validateLook(golden, item, { margin = 0 })
+			check("golden valid with margin 0", okZero, table.concat(whyZero, "; "))
+			check("golden is not banded", table.find(BANDED, LIMITED_ID) == nil)
+			check("golden distinct from ZENII neon ball (color / material)", ShopCatalog.SkinLooks.skin_ball_neon.body.material ~= "Foil")
+		end
 	end
 
 	H.section("cosmetic: 余白 0 のとき落ちるスキン（§12 #1）")
@@ -443,11 +475,24 @@ return function()
 		check(`resolveSkin == equippedState.skins (total {total})`, same and total == 17 * 2 * 5, detail)
 	end
 
-	H.section("cosmetic: 単品限定スキンの仮の枠（§4.3.1）")
+	H.section("cosmetic: 単品限定スキン ゴールデンボール（§4.3.1）")
 	do
 		local entry = ShopCatalog.get(LIMITED_ID) :: ShopCatalog.ShopEntry
 		check("entry exists (Skin / Ball / Limited)", entry ~= nil and entry.category == "Skin" and entry.targetItemId == "Ball" and entry.rarity == "Limited")
-		eq("entry name (仮)", entry.displayName, "げんていスキン（仮）")
+		eq("entry name", entry.displayName, "ゴールデンボール")
+		-- §12 #4: 単品限定スキンは ゴールデンボール 1種だけ（ほかの案は今は作らない）
+		eq("limited pass ids = golden only", table.concat(sortedKeys(GameConfig.Monetization.LimitedSkinPassIds), ","), LIMITED_ID)
+		local limitedProducts = {}
+		for _, p in ShopCatalog.RobuxProducts do
+			if p.group == "Limited" and p.key ~= "neon_set" then
+				table.insert(limitedProducts, p.key)
+			end
+		end
+		eq("limited robux products = golden only", table.concat(limitedProducts, ","), LIMITED_ID)
+		check("no old placeholder id", ShopCatalog.get("skin_ball_limited01") == nil and ShopCatalog.getRobux("skin_ball_limited01") == nil and ShopCatalog.SkinLooks["skin_ball_limited01"] == nil)
+		check("dragon / treasure-crate proposals not built", ShopCatalog.get("skin_barrel_dragon") == nil and ShopCatalog.get("skin_crate_royal") == nil)
+		eq("robux product name", (ShopCatalog.getRobux(LIMITED_ID) :: any).displayName, "ゴールデンボール")
+		eq("limited product not granted yet", (ShopCatalog.getRobux(LIMITED_ID) :: any).granted, false)
 		eq("pass key = skin id", entry.pass, LIMITED_ID)
 		local product = ShopCatalog.getRobux(LIMITED_ID) :: ShopCatalog.RobuxProduct
 		check("robux product GamePass / Limited / 75 R$", product ~= nil and product.kind == "GamePass" and product.group == "Limited" and product.priceRobux == 75)

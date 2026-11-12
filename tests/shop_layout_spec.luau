@@ -115,6 +115,34 @@ return function()
 			and string.find(src, "ShopController.open()", 1, true) ~= nil)
 	end
 
+	H.section("ShopLayout: 札（タグ）がカードの幅をはみ出さない")
+	do
+		local cardW, inner = 128, 128 - ShopLayout.CardPadding * 2
+		local texts = { "不足 あと約18ラウンド", "所持（エモートで使えます）", "装備中", "使えません", "確認中…" }
+		for _, scale in { 0.86, 1, 1.25 } do
+			for _, wantIcon in { true, false } do
+				for _, t in texts do
+					-- ShopController と同じ: アイコンを付けると折り返すときはアイコンを出さない
+					local hasIcon = wantIcon and ShopLayout.stateIconFits(t, inner, 21, scale)
+					local maxW = ShopLayout.tagMaxWidth(inner, hasIcon)
+					local box = ShopLayout.tagBox(t, maxW, 21, scale)
+					local iconW = if hasIcon then ShopLayout.StateIconWidth else 0
+					local lines = ShopLayout.linesNeeded(t, maxW - ShopLayout.TagPadding * 2, box.textSize)
+					local w = ShopLayout.tagWidth(t, box.textSize, maxW)
+					check(`幅128 {t}（アイコン{hasIcon}・scale {scale}）: 札の幅 + アイコンがカードの中身に収まる`, w + iconW <= inner + 1e-9, `{w}`)
+					check(`幅128 {t}（アイコン{hasIcon}・scale {scale}）: 全部見える（折り返しを含め {lines} 行、高さ {box.height}）`,
+						box.height >= lines * ShopLayout.lineHeight(box.textSize) and lines <= ShopLayout.FallbackNameLines)
+				end
+			end
+		end
+		-- 前: 1 行のままだと 155px 前後（はみ出していた）
+		check("前の作り: 「不足 あと約18ラウンド」を 1 行にするとカードより広い", ShopLayout.textWidth("不足 あと約18ラウンド", 21) + 12 > cardW)
+		eq("短い札は今まで通り高さ 28", ShopLayout.tagBox("所持", ShopLayout.tagMaxWidth(inner, false), 21, 1).height, 28)
+		local src = fs.readFile("src/client/ShopController.luau")
+		check("ShopController: 札の最大幅を渡す（UISizeConstraint + TextWrapped）", string.find(src, "ShopLayout.tagBox(", 1, true) ~= nil
+			and string.find(src, 'Instance.new("UISizeConstraint")', 1, true) ~= nil)
+	end
+
 	H.section("ShopLayout: スマホ横向き（801×413 など）で 1行目のカードが一覧に収まる")
 	do
 		local ShopCatalog = require("../src/shared/ShopCatalog")

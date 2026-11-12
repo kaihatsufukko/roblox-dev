@@ -494,7 +494,8 @@ local function select(sel: Selection)
 	render()
 end
 
-local function tag(parent: Instance, text: string, bg: Color3, fg: Color3, order: number): TextLabel
+-- maxWidth を渡すと、札の幅をそこまでに抑え、入らない文字は折り返す／小さくする（ShopLayout.tagBox）
+local function tag(parent: Instance, text: string, bg: Color3, fg: Color3, order: number, maxWidth: number?): TextLabel
 	local l = Instance.new("TextLabel")
 	l.Name = "Tag"
 	l.Text = text
@@ -503,15 +504,47 @@ local function tag(parent: Instance, text: string, bg: Color3, fg: Color3, order
 	l.TextColor3 = fg
 	l.BackgroundColor3 = bg
 	l.AutomaticSize = Enum.AutomaticSize.X
-	l.Size = UDim2.fromOffset(0, 28)
+	l.Size = UDim2.fromOffset(0, ShopLayout.TagBaseHeight)
 	l.LayoutOrder = order
 	l.Parent = parent
 	UiUtil.corner(l, 8)
 	local pad = Instance.new("UIPadding")
-	pad.PaddingLeft = UDim.new(0, 6)
-	pad.PaddingRight = UDim.new(0, 6)
+	pad.PaddingLeft = UDim.new(0, ShopLayout.TagPadding)
+	pad.PaddingRight = UDim.new(0, ShopLayout.TagPadding)
 	pad.Parent = l
+	if maxWidth then
+		local box = ShopLayout.tagBox(text, maxWidth, 21, geo.scale)
+		l.TextSize = box.textSize
+		l.Size = UDim2.fromOffset(0, box.height)
+		l.TextWrapped = true
+		local limit = Instance.new("UISizeConstraint")
+		limit.MaxSize = Vector2.new(maxWidth, math.huge)
+		limit.Parent = l
+	end
 	return l
+end
+
+-- 状態の札の文字とアイコンの有無（カードの高さを先に決めるため、札を作る前に出す）
+local function stateTagInfo(entry: ShopCatalog.ShopEntry, state: string): (string?, boolean)
+	if state == "Equipped" then
+		return "装備中", true
+	elseif state == "Owned" then
+		return (if entry.category == "Emote" then "所持（エモートで使えます）" else "所持"), false
+	elseif state == "Short" then
+		local shortfall = entry.priceCoins - (ShopState.zenii() or 0)
+		return `不足 {ShopLogic.roundsText(shortfall, ShopState.rewardAverage())}`, true
+	elseif state == "Processing" then
+		return "…", false
+	elseif state == "Unavailable" then
+		return "使えません", true
+	elseif state == "Limited" then
+		return "限定", false
+	elseif state == "Checking" then
+		return "確認中…", false
+	elseif state == "Preparing" then
+		return "準備中", false
+	end
+	return nil, false
 end
 
 -- 商品の見た目の代わり（ViewportFrame で見せる 3D モデルはまだ無い。カテゴリと物の名前を出す）。
@@ -628,7 +661,13 @@ local function itemCard(parent: Instance, entry: ShopCatalog.ShopEntry, order: n
 	local stateRow = Instance.new("Frame")
 	stateRow.Name = "State"
 	stateRow.BackgroundTransparency = 1
-	stateRow.Size = UDim2.new(1, 0, 0, 28)
+	local stText, stIcon = stateTagInfo(entry, state)
+	if stText and stIcon and not ShopLayout.stateIconFits(stText, geo.cardInnerWidth, 21, geo.scale) then
+		stIcon = false -- 鍵などのアイコンを付けると札が折り返すときは、アイコンを出さずに札を広く使う
+	end
+	local stMax = ShopLayout.tagMaxWidth(geo.cardInnerWidth, stIcon)
+	local stH = if stText then ShopLayout.tagBox(stText, stMax, 21, geo.scale).height else ShopLayout.TagBaseHeight
+	stateRow.Size = UDim2.new(1, 0, 0, stH)
 	table.insert(parts, stateRow.Size.Y.Offset)
 	fitGrid(parent, parts)
 	stateRow.LayoutOrder = 5
@@ -639,25 +678,30 @@ local function itemCard(parent: Instance, entry: ShopCatalog.ShopEntry, order: n
 	sl.SortOrder = Enum.SortOrder.LayoutOrder
 	sl.Parent = stateRow
 	if state == "Equipped" then
-		UiUtil.icon("icon_check", stateRow, UDim2.fromOffset(24, 24), nil, C.Equip).LayoutOrder = 1
-		tag(stateRow, "装備中", C.Equip, C.Text, 2)
+		if stIcon then
+			UiUtil.icon("icon_check", stateRow, UDim2.fromOffset(24, 24), nil, C.Equip).LayoutOrder = 1
+		end
+		tag(stateRow, "装備中", C.Equip, C.Text, 2, stMax)
 	elseif state == "Owned" then
-		tag(stateRow, if entry.category == "Emote" then "所持（エモートで使えます）" else "所持", C.CardBg, C.Ink, 1)
+		tag(stateRow, stText :: string, C.CardBg, C.Ink, 1, stMax)
 	elseif state == "Short" then
-		UiUtil.icon("icon_lock", stateRow, UDim2.fromOffset(24, 24), nil, C.Short).LayoutOrder = 1
-		local shortfall = entry.priceCoins - (ShopState.zenii() or 0)
-		tag(stateRow, `不足 {ShopLogic.roundsText(shortfall, ShopState.rewardAverage())}`, C.CardBg, C.Short, 2)
+		if stIcon then
+			UiUtil.icon("icon_lock", stateRow, UDim2.fromOffset(24, 24), nil, C.Short).LayoutOrder = 1
+		end
+		tag(stateRow, stText :: string, C.CardBg, C.Short, 2, stMax)
 	elseif state == "Processing" then
-		tag(stateRow, "…", C.Disabled, C.Ink, 1)
+		tag(stateRow, "…", C.Disabled, C.Ink, 1, stMax)
 	elseif state == "Unavailable" then
-		UiUtil.icon("icon_lock", stateRow, UDim2.fromOffset(24, 24), nil, C.Ink).LayoutOrder = 1
-		tag(stateRow, "使えません", C.Disabled, C.Ink, 2)
+		if stIcon then
+			UiUtil.icon("icon_lock", stateRow, UDim2.fromOffset(24, 24), nil, C.Ink).LayoutOrder = 1
+		end
+		tag(stateRow, "使えません", C.Disabled, C.Ink, 2, stMax)
 	elseif state == "Limited" then
-		tag(stateRow, "限定", C.Limited, C.Text, 1)
+		tag(stateRow, "限定", C.Limited, C.Text, 1, stMax)
 	elseif state == "Checking" then
-		tag(stateRow, "確認中…", C.Disabled, C.Ink, 1)
+		tag(stateRow, "確認中…", C.Disabled, C.Ink, 1, stMax)
 	elseif state == "Preparing" then
-		tag(stateRow, "準備中", C.Disabled, C.Ink, 1)
+		tag(stateRow, "準備中", C.Disabled, C.Ink, 1, stMax)
 	end
 	card.Activated:Connect(function()
 		select({ kind = "item", entry = entry })
