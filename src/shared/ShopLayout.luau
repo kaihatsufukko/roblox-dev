@@ -207,14 +207,50 @@ end
 
 export type TagBox = { textSize: number, height: number, maxWidth: number, wrapped: boolean }
 
+-- 文字を 1 文字ずつ詰めて折り返したときの（行数, 最後の行の文字数）。LineFill をかけた幅で見積もる
+function ShopLayout.wrapTail(text: string, width: number, textSize: number): (number, number)
+	local usable = math.max(width * ShopLayout.LineFill, textSize)
+	local lines, count, used = 1, 0, 0
+	for _, cp in utf8.codes(text) do
+		local w = ShopLayout.textWidth(utf8.char(cp), textSize)
+		if used + w > usable + 1e-9 and count > 0 then
+			lines += 1
+			count, used = 0, 0
+		end
+		count += 1
+		used += w
+	end
+	return lines, count
+end
+
+ShopLayout.MaxOrphanChars = 2 -- 最後の行がこの文字数以下（「ド」だけ落ちる）なら、文字を小さくして前の行に収める
+
 function ShopLayout.tagBox(text: string, maxWidth: number, baseSize: number, scale: number?): TagBox
 	local avail = math.max(maxWidth - ShopLayout.TagPadding * 2, 1)
 	local box = ShopLayout.nameBox(text, avail, baseSize, scale)
+	local size = box.textSize
+	local lines, tail = ShopLayout.wrapTail(text, avail, size)
+	if lines > 1 and tail <= ShopLayout.MaxOrphanChars then
+		local minSize = ShopLayout.minNameTextSize(scale or 1, baseSize)
+		for s = size - 1, minSize, -1 do
+			local l, t = ShopLayout.wrapTail(text, avail, s)
+			if l == 1 or t > ShopLayout.MaxOrphanChars then
+				if l <= lines then
+					size, lines = s, l
+				end
+				break
+			end
+		end
+	end
+	local n = math.max(box.lines, lines)
+	if size ~= box.textSize then
+		n = lines
+	end
 	return {
-		textSize = box.textSize,
-		height = math.max(ShopLayout.TagBaseHeight, box.height),
+		textSize = size,
+		height = math.max(ShopLayout.TagBaseHeight, n * ShopLayout.lineHeight(size)),
 		maxWidth = maxWidth,
-		wrapped = box.lines > 1,
+		wrapped = n > 1,
 	}
 end
 

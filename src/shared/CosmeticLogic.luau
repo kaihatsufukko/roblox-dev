@@ -50,6 +50,21 @@ function CosmeticLogic.resolveSkin(
 	return id, nil
 end
 
+-- その物に装備しているスキンが Game Pass の物なら、その Pass のキー（それ以外は nil）。
+-- 投げるときに見る Game Pass をこの1つだけにする（全部の Pass を聞かない。監査 ba18b77【中】）。
+-- nil のときは passes = {} で resolveSkin を呼べば同じ結果になる（Game Pass でない物は passes を見ない）
+function CosmeticLogic.passKeyFor(profile: ProfileLogic.Profile?, itemId: any): string?
+	if profile == nil or type(itemId) ~= "string" or type(profile.equippedSkins) ~= "table" then
+		return nil
+	end
+	local id = profile.equippedSkins[itemId]
+	local entry = if type(id) == "string" then ShopCatalog.get(id) else nil
+	if entry == nil or entry.category ~= "Skin" or entry.targetItemId ~= itemId then
+		return nil
+	end
+	return entry.pass
+end
+
 -- 見た目の表を引くだけ
 function CosmeticLogic.lookFor(skinId: any): ShopCatalog.SkinLook?
 	if type(skinId) ~= "string" then

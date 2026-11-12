@@ -29,6 +29,9 @@ export type Deps = {
 	confirmLateDelays: { number }?, -- そのあと聞き直す間隔（既定 GameConfig.Monetization.PassConfirmLateDelays）
 	-- 購入の確認中に refresh を始める間隔の下限（既定 GameConfig.Monetization.PassConfirmRefreshInterval）
 	confirmRefreshInterval: number?,
+	-- 購入の確認の待ち（最大 240 秒）を、この秒数ごとに区切って「ほかの確認が Owned を書いたか」を見る。
+	-- nil なら区切らない（MonetizationService は GameConfig.Monetization.PassConfirmPollInterval を渡す）
+	confirmPollInterval: number?,
 	clock: (() -> number)?, -- 秒の時計（既定 os.clock）
 }
 
@@ -39,13 +42,14 @@ export type Checker = typeof(setmetatable(
 		checking: { [any]: { [string]: boolean } },
 		confirming: { [any]: { [string]: boolean } },
 		confirmRefreshAt: { [any]: { [string]: number } }, -- 購入の確認中に refresh を始めた時刻
+		discards: { [any]: { [string]: () -> () } }, -- 購入の確認中の discardPending（呼んだら消す。1回だけ）
 	},
 	PassChecker
 ))
 
 function PassChecker.new(deps: Deps): Checker
 	return setmetatable(
-		{ deps = deps, cache = {}, checking = {}, confirming = {}, confirmRefreshAt = {} },
+		{ deps = deps, cache = {}, checking = {}, confirming = {}, confirmRefreshAt = {}, discards = {} },
 		PassChecker
 	)
 end
@@ -59,6 +63,16 @@ end
 -- 今の状態（キャッシュだけ。待たない）
 function PassChecker.state(self: Checker, player: any, key: string): MonetizationLogic.PassState
 	return MonetizationLogic.passState(self:cached(player, key), self.deps.passId(key))
+end
+
+-- 購入の確認の discardPending を1回だけ呼ぶ（エラーは無視）
+local function runDiscard(self: Checker, player: any, key: string)
+	local t = self.discards[player]
+	local f = if t then t[key] else nil
+	if t and f then
+		t[key] = nil
+		pcall(f)
+	end
 end
 
 local function setCache(self: Checker, player: any, key: string, value: boolean)
@@ -86,6 +100,10 @@ function PassChecker.checkOnce(self: Checker, player: any, key: string): boolean
 	if self:isConfirming(player, key) and owns ~= true then
 		-- 購入の確認中は false を書かない（confirmPurchase が決める）。true は書く（反映を待たせない。監査 C）
 		return true
+	end
+	if self:isConfirming(player, key) and owns == true then
+		-- 購入の確認中にこちらが Owned を書く: 確認中に貯まった分を先に捨てる（Owned のあとの精算で払わないように）
+		runDiscard(self, player, key)
 	end
 	setCache(self, player, key, MonetizationLogic.mergePassCheck(self:cached(player, key), owns == true))
 	local f = self.deps.onChecked
@@ -142,19 +160,23 @@ end
 -- wasPurchased だけでは Owned にしない（クライアントの都合で届く値なので）。UserOwnsGamePassAsync で確かめ直す（監査 中2）:
 --   - もう Owned / 仮 ID: 何もしない（false）
 --   - 確かめている間は Unknown（前が NotOwned でも。onChecked で知らせる）。ほかの確認（refresh）の false は書かない
---   - true が返ったら beforeOwned（あれば）を呼んでから Owned にして onChecked、true（＝今買えた）を返す
+--   - true が返ったら discardPending（あれば）を呼んでから Owned にして onChecked、true（＝今買えた）を返す
 --   - 失敗・false なら confirmRetryDelay 秒あけて confirmAttempts 回（既定 5）まで。反映が遅れて false が来ることがあるため
 --   - それでも true にならなければ、confirmLateDelays（既定 30・60・120・240 秒）の間隔をあけて聞き直す（監査 新8）
 --   - 最後まで true にならなければ Unknown のまま（false が続いても NotOwned に決めない。払ったのに使えなくなるのを防ぐ）
 --   - 聞き直している間も「確認中」なので、ほかの確認（refresh）の false は書かない。true は書く（監査 C）。
---     そのときは次に聞く番で、聞かずに「今買えた」として終える
+--     そのときは次に聞く番で、聞かずに「今買えた」として終える。待ちは confirmPollInterval 秒ごとに区切って見るので、
+--     その間隔のうちに終わる（お知らせを最大 240 秒の待ちの終わりまで遅らせない）
+--   - discardPending（あれば）は、確認中に貯まった分（2倍パスの差額）を捨てる口。1回だけ、次のどれかで呼ぶ:
+--     確認が Owned を書く直前 / 確認中に refresh が Owned を書く直前（checkOnce）/ Owned にならずに終わったとき
+--     （そのあとの refresh で Owned になっても、確認中に貯まった分は払わない）。退出したときは呼ばない
 --   - onStart（あれば）は確認を始めたとき（Unknown にする前）に1回だけ呼ぶ（監査 新8 の残り: 買う前の差額を捨てる）
 -- yield するので task.spawn で呼ぶ。同じ人・同じキーで確認中なら何もしない（false）
 function PassChecker.confirmPurchase(
 	self: Checker,
 	player: any,
 	key: string,
-	beforeOwned: (() -> ())?,
+	discardPending: (() -> ())?,
 	onStart: (() -> ())?
 ): boolean
 	local id = self.deps.passId(key)
@@ -172,6 +194,14 @@ function PassChecker.confirmPurchase(
 	confirming[key] = true
 	if onStart then
 		pcall(onStart)
+	end
+	if discardPending then
+		local d = self.discards[player]
+		if d == nil then
+			d = {}
+			self.discards[player] = d
+		end
+		d[key] = discardPending
 	end
 	local t = self.cache[player]
 	if t then
@@ -195,10 +225,27 @@ function PassChecker.confirmPurchase(
 	for _, d in self.deps.confirmLateDelays or mcfg.PassConfirmLateDelays do
 		table.insert(delays, d)
 	end
+	-- d 秒待つ。confirmPollInterval があれば区切り、退出・ほかの確認の Owned が見えたらすぐ戻る
+	local function waitFor(d: number)
+		local poll = self.deps.confirmPollInterval
+		if poll == nil or poll <= 0 or poll >= d then
+			self.deps.wait(d)
+			return
+		end
+		local left = d
+		while left > 0 do
+			local step = math.min(poll, left)
+			self.deps.wait(step)
+			left -= step
+			if not self.deps.isPresent(player) or self.confirming[player] == nil or self:cached(player, key) == true then
+				return
+			end
+		end
+	end
 	local owned = false
 	for _, d in delays do
 		if d > 0 then
-			self.deps.wait(d)
+			waitFor(d)
 		end
 		if not self.deps.isPresent(player) or self.confirming[player] == nil then
 			break
@@ -220,10 +267,9 @@ function PassChecker.confirmPurchase(
 	if not self.deps.isPresent(player) or self.confirming[player] == nil then
 		return false -- 退出した（forget 済み）
 	end
+	-- 確認中に貯まった分を捨てる（Owned でも、Owned にならずに終わっても。refresh が捨て済みなら何もしない）
+	runDiscard(self, player, key)
 	if owned then
-		if beforeOwned then
-			pcall(beforeOwned)
-		end
 		setCache(self, player, key, true)
 		notify()
 		return true
@@ -245,6 +291,7 @@ function PassChecker.forget(self: Checker, player: any)
 	self.checking[player] = nil
 	self.confirming[player] = nil
 	self.confirmRefreshAt[player] = nil
+	self.discards[player] = nil
 end
 
 return PassChecker

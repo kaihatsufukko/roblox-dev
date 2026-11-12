@@ -129,9 +129,15 @@ function CosmeticService.skinFor(player: Player, itemId: string): string?
 	if profile == nil then
 		return nil
 	end
-	-- passStates はキャッシュだけ（待たない。Unknown なら裏で確認を始めるだけ）。Owned のときだけ持っている扱い
-	local passes = ShopLogic.passesFromStates(MonetizationService.passStates(player))
-	local skinId, why = CosmeticLogic.resolveSkin(profile, itemId, passes)
+	-- 見るのは、この物に装備しているスキンの Game Pass だけ（スキンなし・ZENII のスキンなら Pass は見ない）。
+	-- peekPassState は覚えている結果を読むだけで、裏の確認も始めない（投げるたびに確認を走らせない。監査 ba18b77【中】）。
+	-- Owned のときだけ持っている扱い（Unknown・NotOwned は元の見た目）
+	local passes: ShopLogic.PassStates = {}
+	local passKey = CosmeticLogic.passKeyFor(profile, itemId)
+	if passKey then
+		passes[passKey] = MonetizationService.peekPassState(player, passKey)
+	end
+	local skinId, why = CosmeticLogic.resolveSkin(profile, itemId, ShopLogic.passesFromStates(passes))
 	if why == "no_look" then
 		local raw = profile.equippedSkins[itemId]
 		warnOnce(`no_look:{raw}`, `{raw} の見た目（ShopCatalog.SkinLooks）が無いので元の見た目で投げます`)

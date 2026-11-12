@@ -138,6 +138,31 @@ return function()
 		-- 前: 1 行のままだと 155px 前後（はみ出していた）
 		check("前の作り: 「不足 あと約18ラウンド」を 1 行にするとカードより広い", ShopLayout.textWidth("不足 あと約18ラウンド", 21) + 12 > cardW)
 		eq("短い札は今まで通り高さ 28", ShopLayout.tagBox("所持", ShopLayout.tagMaxWidth(inner, false), 21, 1).height, 28)
+		-- 最後の行に 1〜2 文字だけ残らない（「ド」だけ次の行に落ちない）
+		for _, inner2 in { 112, 130, 148 } do
+			for _, scale in { 0.86, 1, 1.25 } do
+				for _, wantIcon in { true, false } do
+					local t = "不足 あと約18ラウンド"
+					local hasIcon = wantIcon and ShopLayout.stateIconFits(t, inner2, 21, scale)
+					local maxW = ShopLayout.tagMaxWidth(inner2, hasIcon)
+					local box = ShopLayout.tagBox(t, maxW, 21, scale)
+					local lines, tail = ShopLayout.wrapTail(t, maxW - ShopLayout.TagPadding * 2, box.textSize)
+					check(`孤立文字なし 幅{inner2}・icon{hasIcon}・scale {scale}（size {box.textSize}, {lines}行, 最終行{tail}文字）`,
+						lines == 1 or tail > ShopLayout.MaxOrphanChars or box.textSize == ShopLayout.minNameTextSize(scale, 21))
+					check(`孤立回避後も全部入る 幅{inner2}・icon{hasIcon}・scale {scale}`, box.height >= lines * ShopLayout.lineHeight(box.textSize))
+				end
+			end
+		end
+		do
+			-- 8文字のうち7文字しか入らない幅: 21px だと最後の1文字だけ落ちる
+			local w = 21 * 7 / ShopLayout.LineFill + 0.1
+			local lines0, tail0 = ShopLayout.wrapTail("あいうえおかきく", w, 21)
+			eq("見積もり: 行数", lines0, 2)
+			eq("見積もり: 最後の行は1文字", tail0, 1)
+			local b = ShopLayout.tagBox("あいうえおかきく", w + ShopLayout.TagPadding * 2, 21, 1)
+			local l2, t2 = ShopLayout.wrapTail("あいうえおかきく", w, b.textSize)
+			check("1文字だけ落ちるときは文字を小さくして収める", b.textSize < 21 and (l2 == 1 or t2 > 2), `size {b.textSize} {l2} {t2}`)
+		end
 		local src = fs.readFile("src/client/ShopController.luau")
 		check("ShopController: 札の最大幅を渡す（UISizeConstraint + TextWrapped）", string.find(src, "ShopLayout.tagBox(", 1, true) ~= nil
 			and string.find(src, 'Instance.new("UISizeConstraint")', 1, true) ~= nil)

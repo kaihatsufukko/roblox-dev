@@ -64,23 +64,30 @@ return function()
 			startState = c:state(P, "double_pass")
 			MonetizationLogic.settlePendingPassBonus(profile, "NotOwned")
 		end
-		-- 確認中に Unknown のまま報酬を受けた（買った後の分 = 払ってよい）
+		-- 確認中に Unknown のまま報酬を受けた（確認中の分も、Owned にならずに終わった時点で捨てる。ba18b77 監査の依頼 (2)）
 		c.deps.wait = function(_s: number)
 			if profile.pendingPassBonus == 0 then
 				profile.pendingPassBonus = 40
 			end
 		end
-		check("confirm all failures -> not owned", c:confirmPurchase(P, "double_pass", nil, onStart) == false)
+		local discards = 0
+		check("confirm all failures -> not owned", c:confirmPurchase(P, "double_pass", function()
+			discards += 1
+			MonetizationLogic.settlePendingPassBonus(profile, "NotOwned")
+		end, onStart) == false)
 		eq("onStart called once", starts, 1)
 		eq("onStart before Unknown is set (still Unknown here)", startState, "Unknown")
-		eq("pre-purchase shortfall discarded, post-start kept", profile.pendingPassBonus, 40)
-		-- あとで refresh が Owned を返す → 精算で払われるのは確認を始めた後の分だけ
+		eq("discard called once at give-up", discards, 1)
+		eq("pre-purchase and during-confirm shortfall discarded", profile.pendingPassBonus, 0)
+		-- 確認が終わったあと（まだ Unknown）に貯まった分は、あとの Owned で払う（今まで通り）
+		profile.pendingPassBonus = 25
 		c.deps.ownsAsync = function(): (boolean, boolean)
 			return true, true
 		end
 		eq("later refresh -> Owned", c:refresh(P, "double_pass"), "Owned")
+		eq("discard not called again by later refresh", discards, 1)
 		local granted = MonetizationLogic.settlePendingPassBonus(profile, c:state(P, "double_pass"))
-		eq("only post-start shortfall paid (not 1500)", granted, 40)
+		eq("only after-confirm shortfall paid (not 1500 / 40)", granted, 25)
 		check("calls happened", log.calls > 0)
 
 		-- もう Owned・確認中・仮 ID なら onStart は呼ばない

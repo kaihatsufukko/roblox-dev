@@ -10,7 +10,7 @@
 --     所持は保存データに書かない（毎回 Roblox に聞く。§4.3）。わからない間に必要になったら裏で確認し直す（待たない）
 --   - 2倍パスが「わからない」: ブーストの購入画面は出さない、報酬の倍率は「持っていない」扱い（Heartbeat の中なので待たない。監査 2-2）。
 --     そのラウンドの差額は pendingPassBonus に貯め、あとで Owned と確定したら ZENII に足し、NotOwned なら捨てる
---     （ここで今買えたときと、購入の確認を始めたときも捨てる）
+--     （購入の確認を始めたときに捨て、確認中に貯まった分も捨てる。確認のあとの refresh で Owned になっても払わない）
 --   - ネオンスキンセットが「わからない」: 装備は "checking"、購入画面も "checking"、見た目は元のまま（保存した装備は消さない）
 --   - ProcessReceipt（30分ブースト・ZENIIパック）: ReceiptFlow.process。PurchaseId をプロフィールに記録して二重付与しない。
 --     データの読み込み中は最大 ReceiptDataWaitMax 秒待つ。すぐ保存（DataService.saveNow）が成功してから PurchaseGranted、
@@ -115,6 +115,8 @@ local checker = PassChecker.new({
 	end,
 	attempts = 3,
 	retryDelay = 5,
+	-- 購入の確認の待ちを区切って、確認中にほかの確認が Owned を書いたらすぐお知らせ（RobuxGranted）を出す
+	confirmPollInterval = GameConfig.Monetization.PassConfirmPollInterval,
 	clock = os.clock,
 })
 
@@ -199,6 +201,12 @@ function MonetizationService.passStateFor(player: Player, key: string): Monetiza
 		refreshInBackground(player, key)
 	end
 	return state
+end
+
+-- その Game Pass の所持状態（覚えている結果を読むだけ。待たない・裏の確認も始めない）。
+-- 何度も呼ぶ所（投げるたびの CosmeticService）用。Unknown のままでも確認は参加時・購入時・ほかの呼び出しに任せる
+function MonetizationService.peekPassState(player: Player, key: string): MonetizationLogic.PassState
+	return stateOf(player, key)
 end
 
 -- 2倍パスの所持状態（前からある名前）
@@ -380,8 +388,8 @@ local function onGamePassPurchased(player: Player, passId: any, wasPurchased: bo
 			task.spawn(function()
 				local newlyOwned = checker:confirmPurchase(player, key, function()
 					if key == "double_pass" then
-						-- 今買えた = それまでは持っていなかった: 「わからない」の間に貯めた差額は捨てる
-						-- （Owned にする前に捨てる。Owned にした後の publish で精算されないように）
+						-- 確認中に「わからない」で貯めた差額は捨てる。Owned を書く直前（確認でも、確認中の refresh でも）か、
+						-- Owned にならずに確認が終わったときに1回だけ呼ばれる（Owned 後の publish・あとの refresh で払わないように）
 						settlePassBonus(player, "NotOwned", true)
 					end
 				end, function()

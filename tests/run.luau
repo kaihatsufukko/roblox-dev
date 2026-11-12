@@ -242,6 +242,7 @@ require("./studio_zenii_spec")()
 require("./save_queue_spec")()
 require("./tutorial_spec")()
 require("./audit_low_spec")()
+require("./audit_ba18b77_spec")()
 
 print("")
 print(`Results: {Harness.passed} passed, {Harness.failed} failed`)
