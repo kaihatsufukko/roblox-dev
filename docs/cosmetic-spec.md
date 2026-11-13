@@ -280,7 +280,7 @@ ShopCatalog.SkinLooks = {
 | 名前 | ゴールデンボール | ショップの表示名 |
 | 本体の色・素材 | 金色 (255,195,40) `Foil` | |
 | 飾り | 白 (255,255,255) `Neon` の小さい球（星）直径 0.24 を、斜め 4 か所（本体比。§3.3 の余白の中）（4） | `CanCollide` / `CanQuery` / `CanTouch` は false、`Massless`（§3） |
-| Game Pass の id | `GameConfig.Monetization.LimitedSkinPassIds["skin_ball_golden"] = 0` | 公開前にタイラさんと Game Pass を作ったら本当の id を入れる |
+| Game Pass の id | `GameConfig.Monetization.LimitedSkinPassIds["skin_ball_golden"] = 2088236381`（4852d50） | タイラさんが Creator Dashboard で作った（まだ非売品）。ショップに出るかは `EffectReady.Skin` で決まる（今は false） |
 | 値段 | 75 R$ | |
 | ショップの説明文 | 「ボールに Robux 限定の金色のスキン（見た目のみ）」 | cf46ed9 で実装 |
 | 星の並べ方 | 球の上に均等に散らす（正四面体の向き）。はみ出しは本体の箱（外枠）を基準に測るので、球の表面から出ていてよい（§3.3） | cf46ed9 で実装 |

@@ -353,7 +353,7 @@ ShopCatalog（【spec案】`src/shared/ShopCatalog.luau`、economy-and-shop.md �
 | 限定スキン | ネオンスキンセット | Game Pass | 5種すべての物に Robux 限定のネオン系スキン（見た目のみ） | 199 R$ |
 | 限定スキン | 単品限定スキン（例: ゴールデンボール） | Game Pass（スキンごとに1つ） | Robux 限定スキン1個。永久所持 | 75 R$ |
 
-- ID はすべて仮（`0`）。今のコードには `GameConfig.Monetization.DoublePassId` と `BoostProductId` だけある【既存】。【新規提案】残り（`PackSmallProductId`, `PackMediumProductId`, `PackLargeProductId`, `NeonSetPassId`, 単品限定スキンごとの `LimitedSkinPassIds = { [skinId] = 0 }`）を同じ表に足す。
+- **【2026-11-13】本物の ID は 4852d50 で入った（一覧は release-checklist.md の「商品の番号」）。** 以下は入る前の記録: ID はすべて仮（`0`）。今のコードには `GameConfig.Monetization.DoublePassId` と `BoostProductId` だけある【既存】。【新規提案】残り（`PackSmallProductId`, `PackMediumProductId`, `PackLargeProductId`, `NeonSetPassId`, 単品限定スキンごとの `LimitedSkinPassIds = { [skinId] = 0 }`）を同じ表に足す。
 - 仮 ID（`MonetizationLogic.isRealId` が false）の商品は「準備中」と表示して押せなくする（§2.4 の状態「準備中」）。今のコードも仮 ID の間は「所持なし・売らない」扱い【既存】。
 - 単品限定スキンの中身（何種類・どの物か）とネオンスキンセットのスキン id は未定（§9 未決 #5）。
 - MVP 後に検討（保留）の商品（限定エモートパックなど、economy-and-shop.md §3.2）は出さない。
