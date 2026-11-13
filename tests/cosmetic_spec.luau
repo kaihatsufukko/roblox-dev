@@ -496,35 +496,36 @@ return function()
 		eq("pass key = skin id", entry.pass, LIMITED_ID)
 		local product = ShopCatalog.getRobux(LIMITED_ID) :: ShopCatalog.RobuxProduct
 		check("robux product GamePass / Limited / 75 R$", product ~= nil and product.kind == "GamePass" and product.group == "Limited" and product.priceRobux == 75)
-		eq("pass id config = 0 (仮)", GameConfig.Monetization.LimitedSkinPassIds[LIMITED_ID], 0)
-		eq("idOf reads config", product.idOf(), 0)
+		eq("pass id config", GameConfig.Monetization.LimitedSkinPassIds[LIMITED_ID], 2088236381)
+		eq("idOf reads config", product.idOf(), 2088236381)
 		check("not free", not ShopCatalog.isFree(entry))
-		-- ID が 0 の間はショップに出さない（スキンを出す設定でも）
-		H.withEffectReady(nil, function()
-			check("ID 0: robux product hidden even if Skin listed", not ShopCatalog.isRobuxListed(product))
-			check("ID 0: entry hidden", not ShopCatalog.isListed(entry))
-			local inList = false
+		-- 今の設定（Skin = false）: 本物の ID があってもショップに出さない
+		check("real id but Skin hidden (config): not listed", not ShopCatalog.isRobuxListed(product) and not ShopCatalog.isListed(entry))
+		local function inBallList(): boolean
 			for _, e in ShopCatalog.list("Skin", "Ball") do
 				if e.id == LIMITED_ID then
-					inList = true
+					return true
 				end
 			end
-			check("ID 0: not in list(Skin, Ball)", not inList)
+			return false
+		end
+		-- スキンを出す設定にすると、本物の ID が入っているので出る（granted = false なので買う画面は「準備中」）
+		H.withEffectReady(nil, function()
+			check("real id + Skin listed: robux product and entry listed", ShopCatalog.isRobuxListed(product) and ShopCatalog.isListed(entry))
+			check("real id + Skin listed: in list(Skin, Ball)", inBallList())
+			check("not granted -> not for sale yet", not ShopLogic.isRobuxForSale(product))
 			check("neon set still listed when Skin listed", ShopCatalog.isRobuxListed(ShopCatalog.getRobux("neon_set") :: any))
-			-- 本物の ID を入れたら出る（差しかえは設定だけで済む）
-			GameConfig.Monetization.LimitedSkinPassIds[LIMITED_ID] = 123456
-			local listed = ShopCatalog.isRobuxListed(product) and ShopCatalog.isListed(entry)
+			-- ID が 0 なら出ない（元の値に必ず戻す）
+			local realId = GameConfig.Monetization.LimitedSkinPassIds[LIMITED_ID]
 			GameConfig.Monetization.LimitedSkinPassIds[LIMITED_ID] = 0
-			check("real id: listed", listed)
+			local hidden = not ShopCatalog.isRobuxListed(product) and not ShopCatalog.isListed(entry) and not inBallList()
+			GameConfig.Monetization.LimitedSkinPassIds[LIMITED_ID] = realId
+			check("ID 0: hidden even if Skin listed", hidden)
 		end)
-		H.withEffectReady({ Skin = false, Title = true }, function()
-			GameConfig.Monetization.LimitedSkinPassIds[LIMITED_ID] = 123456
-			local listed = ShopCatalog.isRobuxListed(product)
-			GameConfig.Monetization.LimitedSkinPassIds[LIMITED_ID] = 0
-			check("real id but Skin hidden: not listed", not listed)
-		end)
-		-- 仮 ID の Game Pass は NotOwned（所持の確認で持っていることにならない）
-		eq("placeholder pass state -> NotOwned", MonetizationLogic.passState(nil, product.idOf()), "NotOwned")
+		eq("pass id restored", GameConfig.Monetization.LimitedSkinPassIds[LIMITED_ID], 2088236381)
+		-- 仮 ID（0）の Game Pass は NotOwned（所持の確認で持っていることにならない）。本物の ID で答えがまだなら Unknown
+		eq("placeholder pass state -> NotOwned", MonetizationLogic.passState(nil, 0), "NotOwned")
+		eq("config pass state, no answer -> Unknown", MonetizationLogic.passState(nil, product.idOf()), "Unknown")
 		-- 所持あり・なし・返金で付く・付かない（ネオンスキンセットと同じしくみ）
 		local p = ProfileLogic.new()
 		p.equippedSkins.Ball = LIMITED_ID

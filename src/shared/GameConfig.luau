@@ -252,21 +252,21 @@ GameConfig.Data = {
 }
 
 -- economy-and-shop.md §3.4 ZENII 系の商品。実際の ID は公開時に作るので仮 ID（0 = 未作成）。
--- 仮 ID の間は「所持なし」「売らない」扱い（MonetizationLogic.isRealId）。
+-- 0 や空の ID は「所持なし」「売らない」扱い（MonetizationLogic.isRealId）。
 GameConfig.Monetization = {
-	DoublePassId = 0, -- ZENII 2倍パス（Game Pass 199 R$）。TODO: 公開時に本物の ID
-	BoostProductId = 0, -- 30分ZENIIブースト（Developer Product 25 R$）。TODO: 公開時に本物の ID
+	DoublePassId = 2088548380, -- ZENII 2倍パス（Game Pass 199 R$）
+	BoostProductId = 3730814861, -- 30分ZENIIブースト（Developer Product 25 R$）
 	BoostDurationSeconds = 30 * 60, -- 1回の購入で延びる秒数（重ねると延長）
-	-- ui-spec.md §2.3 の残りの Robux 商品（すべて仮 ID。0 の間はショップで「準備中」）
-	PackSmallProductId = 0, -- ZENIIパック（小）500 ZENII（Developer Product 49 R$）
-	PackMediumProductId = 0, -- ZENIIパック（中）1,500 ZENII（Developer Product 129 R$）
-	PackLargeProductId = 0, -- ZENIIパック（大）4,000 ZENII（Developer Product 299 R$）
-	NeonSetPassId = 0, -- ネオンスキンセット（Game Pass 199 R$）
+	-- ui-spec.md §2.3 の残りの Robux 商品（売るかどうかは ShopCatalog の granted で決まる）
+	PackSmallProductId = 3730814999, -- ZENIIパック（小）500 ZENII（Developer Product 49 R$）
+	PackMediumProductId = 3730815124, -- ZENIIパック（中）1,500 ZENII（Developer Product 129 R$）
+	PackLargeProductId = 3730815174, -- ZENIIパック（大）4,000 ZENII（Developer Product 299 R$）
+	NeonSetPassId = 2089460368, -- ネオンスキンセット（Game Pass 199 R$）
 	-- 単品限定スキン（Game Pass 75 R$）。skinId -> ID（docs/cosmetic-spec.md §4.3.1。【決定 2026-11-12】ゴールデンボール 1種）。
 	-- キー = スキンの id = Game Pass のキー（ShopCatalog.Entries の pass・RobuxProducts の key と同じ）。
-	-- ID が 0 のあいだはショップに出さない・所持なし。TODO: 公開前に Game Pass を作ったら本物の ID
+	-- ID が 0 のあいだはショップに出さない・所持なし（出すかどうかは EffectReady.Skin と granted でも決まる）
 	LimitedSkinPassIds = {
-		skin_ball_golden = 0,
+		skin_ball_golden = 2088236381,
 	} :: { [string]: number },
 	-- （仮）ProcessReceipt でデータの読み込み（Loading / WaitingLock）を待つ上限（秒）。
 	-- ロック待ちの上限 Data.LockWaitMax（330）より少し長くする（purchase-grant-spec.md §2.3）

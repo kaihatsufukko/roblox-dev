@@ -79,7 +79,8 @@ return function()
 		end
 		check("ids unique and short", unique)
 		local ball = ShopCatalog.list("Skin", "Ball")
-		check("list sorted cheapest first, neon last", #ball == 4 and ball[1].id == "skin_ball_melon" and ball[3].id == "skin_ball_planet" and ball[4].id == "skin_ball_neonnight")
+		-- ゴールデンボールは本物の ID が入ったので、スキンを出す設定ならネオンの後ろに並ぶ
+		check("list sorted cheapest first, neon, then golden", #ball == 5 and ball[1].id == "skin_ball_melon" and ball[3].id == "skin_ball_planet" and ball[4].id == "skin_ball_neonnight" and ball[5].id == "skin_ball_golden")
 		eq("landing list starts with free dust", ShopCatalog.list("Landing")[1].id, "land_dust")
 		check("get non-string", ShopCatalog.get(5) == nil and ShopCatalog.get(nil) == nil)
 		eq("5 tabs", #ShopCatalog.Tabs, 5)
@@ -94,14 +95,26 @@ return function()
 		end
 		check("robux prices match spec", rbad == "", rbad)
 		check("pack amounts", (ShopCatalog.getRobux("pack_s") :: any).zenii == 500 and (ShopCatalog.getRobux("pack_m") :: any).zenii == 1500 and (ShopCatalog.getRobux("pack_l") :: any).zenii == 4000)
-		local allPlaceholder = true
+		local M = GameConfig.Monetization
+		local expectedIds: { [string]: number } = {
+			double_pass = 2088548380,
+			boost_30m = 3730814861,
+			pack_s = 3730814999,
+			pack_m = 3730815124,
+			pack_l = 3730815174,
+			neon_set = 2089460368,
+			skin_ball_golden = 2088236381,
+		}
+		local idBad = ""
 		for _, p in ShopCatalog.RobuxProducts do
-			if p.idOf() ~= 0 then
-				allPlaceholder = false
+			if p.idOf() ~= expectedIds[p.key] then
+				idBad ..= p.key .. " "
 			end
 		end
-		check("all robux ids are placeholders (0)", allPlaceholder)
-		check("placeholder -> not for sale", not ShopLogic.isRobuxForSale(ShopCatalog.getRobux("double_pass") :: any))
+		check("robux product ids match GameConfig", idBad == "", idBad)
+		check("GameConfig ids are the real Roblox ids", M.DoublePassId == 2088548380 and M.BoostProductId == 3730814861 and M.PackSmallProductId == 3730814999 and M.PackMediumProductId == 3730815124 and M.PackLargeProductId == 3730815174 and M.NeonSetPassId == 2089460368 and M.LimitedSkinPassIds.skin_ball_golden == 2088236381)
+		check("id 0 -> not for sale", not ShopLogic.isRobuxForSale(ShopCatalog.getRobux("double_pass") :: any, 0))
+		check("config id + grant -> for sale", ShopLogic.isRobuxForSale(ShopCatalog.getRobux("double_pass") :: any))
 		check("real id + grant -> for sale", ShopLogic.isRobuxForSale(ShopCatalog.getRobux("boost_30m") :: any, 123))
 		check("no grant handler (neon_set, 未決#8) -> not for sale even with real id", not ShopLogic.isRobuxForSale(ShopCatalog.getRobux("neon_set") :: any, 123))
 		check("pack + real id -> for sale", ShopLogic.isRobuxForSale(ShopCatalog.getRobux("pack_s") :: any, 123))
@@ -275,8 +288,8 @@ return function()
 		eq("failed", ShopLogic.robuxPromptCode("double_pass", ctx({ dataStatus = "Failed" })), "data_failed")
 		eq("placeholder id", ShopLogic.robuxPromptCode("boost_30m", ctx({ productId = 0 })), "not_for_sale")
 		local cfgCtx = ctx()
-		cfgCtx.productId = nil -- GameConfig の値（0）を使う
-		eq("config placeholder", ShopLogic.robuxPromptCode("boost_30m", cfgCtx), "not_for_sale")
+		cfgCtx.productId = nil -- GameConfig の値（本物の ID）を使う
+		eq("config real id", ShopLogic.robuxPromptCode("boost_30m", cfgCtx), "ok")
 		eq("pack with real id -> ok", ShopLogic.robuxPromptCode("pack_s", ctx()), "ok")
 		eq("pack when cannot save", ShopLogic.robuxPromptCode("pack_s", ctx({ dataStatus = "MemoryOnly", canSave = false })), "not_for_sale")
 		eq("pass owned", ShopLogic.robuxPromptCode("double_pass", ctx({ doublePass = "Owned" })), "already_owned")
@@ -290,7 +303,8 @@ return function()
 	do
 		local REAL = 123
 		eq("pass owned", ShopLogic.doublePassCardState("Owned", "Loaded", REAL), "Purchased")
-		eq("pass placeholder", ShopLogic.doublePassCardState("NotOwned", "Loaded"), "Preparing")
+		eq("pass placeholder", ShopLogic.doublePassCardState("NotOwned", "Loaded", 0), "Preparing")
+		eq("pass config id", ShopLogic.doublePassCardState("NotOwned", "Loaded"), "Buy")
 		eq("pass data failed", ShopLogic.doublePassCardState("NotOwned", "Failed", REAL), "Unavailable")
 		eq("pass unknown -> checking", ShopLogic.doublePassCardState("Unknown", "Loaded", REAL), "Checking")
 		eq("pass attr missing -> checking", ShopLogic.doublePassCardState(nil, "Loaded", REAL), "Checking")
@@ -303,7 +317,8 @@ return function()
 		eq("boost attr missing -> checking", ShopLogic.boostCardState(nil, nil, "Loaded", 0, REAL), "Checking")
 		eq("boost buy", ShopLogic.boostCardState("NotOwned", true, "Loaded", 0, REAL), "Buy")
 		eq("boost extend", ShopLogic.boostCardState("NotOwned", true, "Loaded", 300, REAL), "Extend")
-		eq("boost placeholder", ShopLogic.boostCardState("NotOwned", true, "Loaded", 0), "Preparing")
+		eq("boost placeholder", ShopLogic.boostCardState("NotOwned", true, "Loaded", 0, 0), "Preparing")
+		eq("boost config id", ShopLogic.boostCardState("NotOwned", true, "Loaded", 0), "Buy")
 		eq("boost loading", ShopLogic.boostCardState("NotOwned", false, "Loading", 0, REAL), "Unavailable")
 		eq("boost memory only", ShopLogic.boostCardState("NotOwned", false, "MemoryOnly", 0, REAL), "Unavailable")
 		eq("boost NotOwned but CanBuyBoost not yet", ShopLogic.boostCardState("NotOwned", false, "Loaded", 0, REAL), "Checking")

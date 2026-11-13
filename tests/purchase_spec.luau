@@ -164,7 +164,11 @@ return function()
 		end
 		eq("only developer products with a grant handler (4)", n, 4)
 		check("placeholder ids not in table", next(MonetizationLogic.productTable({ boost_30m = 0, pack_s = 0, pack_m = 0, pack_l = 0 })) == nil)
-		check("config (all 0) -> empty table", next(MonetizationLogic.productTable()) == nil)
+		do
+			local ct = MonetizationLogic.productTable()
+			local M = GameConfig.Monetization
+			check("config ids -> boost + 3 packs only (no passes)", ct[M.BoostProductId].key == "boost_30m" and ct[M.PackSmallProductId].key == "pack_s" and ct[M.PackMediumProductId].key == "pack_m" and ct[M.PackLargeProductId].key == "pack_l" and ct[M.DoublePassId] == nil and ct[M.NeonSetPassId] == nil)
+		end
 		check("same real id twice -> error", not pcall(MonetizationLogic.productTable, { boost_30m = 5, pack_s = 5 }))
 		check("neon_set (Game Pass) never in receipt table", (function()
 			for _, p in MonetizationLogic.productTable({ boost_30m = 1, pack_s = 2, pack_m = 3, pack_l = 4 }) do
@@ -196,8 +200,8 @@ return function()
 		local t = products()
 		local a, _, prod = MonetizationLogic.receiptAction(PACK_M, "X1", p, true, t)
 		check("pack -> Apply with product", a == "Apply" and prod ~= nil and (prod :: any).key == "pack_m")
-		local b, why = MonetizationLogic.receiptAction(PACK_M, "X1", p, true)
-		check("pack with config placeholder ids -> unknown_product", b == "Retry" and why == "unknown_product")
+		local b, why = MonetizationLogic.receiptAction(PACK_M, "X1", p, true, MonetizationLogic.productTable({ boost_30m = 0, pack_s = 0, pack_m = 0, pack_l = 0 }))
+		check("pack with placeholder ids -> unknown_product", b == "Retry" and why == "unknown_product")
 		local c, why2 = MonetizationLogic.receiptAction(0, "X1", p, true, t)
 		check("product 0 -> unknown_product", c == "Retry" and why2 == "unknown_product")
 		check("old call style (boost id number) still works", (MonetizationLogic.receiptAction(BOOST, "X1", p, true, BOOST)) == "Apply")
@@ -651,7 +655,9 @@ return function()
 		check("isFree: land_dust is free", ShopCatalog.isFree(ShopCatalog.get("land_dust") :: any))
 		for _, item in ThrowConfig.ItemOrder do
 			local list = ShopCatalog.list("Skin", item)
-			check(`list("Skin", {item}) neon last`, list[#list].pass == "neon_set")
+			-- ゴールデンボール（本物の ID あり）は Ball の最後（ネオンの後ろ）
+			local lastIdx = if item == "Ball" then #list - 1 else #list
+			check(`list("Skin", {item}) neon last`, list[lastIdx].pass == "neon_set" and (item ~= "Ball" or list[#list].id == "skin_ball_golden"))
 		end
 	end
 
@@ -1066,8 +1072,8 @@ return function()
 	do
 		for _, key in { "pack_s", "pack_m", "pack_l", "neon_set" } do
 			local p = ShopCatalog.getRobux(key) :: ShopCatalog.RobuxProduct
-			check(`{key} id is 0`, p.idOf() == 0)
-			check(`{key} not for sale with id 0`, not ShopLogic.isRobuxForSale(p))
+			check(`{key} id is real`, MonetizationLogic.isRealId(p.idOf()))
+			check(`{key} not for sale with id 0`, not ShopLogic.isRobuxForSale(p, 0))
 			local code = ShopLogic.robuxPromptCode(key, {
 				phase = "Waiting",
 				dataStatus = "Loaded",
@@ -1076,14 +1082,17 @@ return function()
 				canPromptBoost = true,
 				ownsPass = false,
 			})
-			eq(`{key} prompt with config ids -> not_for_sale`, code, "not_for_sale")
+			eq(`{key} prompt with config ids`, code, if key == "neon_set" then "not_for_sale" else "ok")
 		end
 		check("packs granted = true (sold once real ids are set)", (ShopCatalog.getRobux("pack_s") :: any).granted and (ShopCatalog.getRobux("pack_m") :: any).granted and (ShopCatalog.getRobux("pack_l") :: any).granted)
-		eq("neon pass state with id 0 -> NotOwned", MonetizationLogic.passState(nil, GameConfig.Monetization.NeonSetPassId), "NotOwned")
-		eq("neon card with id 0 -> Preparing", ShopLogic.passCardState("neon_set", "NotOwned", "Loaded"), "Preparing")
-		eq("neon skin card with id 0 -> Preparing", ShopLogic.itemCardState(ShopCatalog.get("skin_crate_neonnight") :: any, {}, nil, 99999, true, false, "NotOwned"), "Preparing")
-		local _, c = ShopLogic.canEquip(ProfileLogic.new(), "skin_crate_neonnight", true, { neon_set = MonetizationLogic.passState(nil, GameConfig.Monetization.NeonSetPassId) })
+		eq("neon pass state with id 0 -> NotOwned", MonetizationLogic.passState(nil, 0), "NotOwned")
+		eq("neon pass state with config id, unanswered -> Unknown", MonetizationLogic.passState(nil, GameConfig.Monetization.NeonSetPassId), "Unknown")
+		eq("neon card (granted = false) -> Preparing", ShopLogic.passCardState("neon_set", "NotOwned", "Loaded"), "Preparing")
+		eq("neon skin card (granted = false) -> Preparing", ShopLogic.itemCardState(ShopCatalog.get("skin_crate_neonnight") :: any, {}, nil, 99999, true, false, "NotOwned"), "Preparing")
+		local _, c = ShopLogic.canEquip(ProfileLogic.new(), "skin_crate_neonnight", true, { neon_set = MonetizationLogic.passState(nil, 0) })
 		eq("neon equip with id 0 -> not_owned", c, "not_owned")
+		local _, c2 = ShopLogic.canEquip(ProfileLogic.new(), "skin_crate_neonnight", true, { neon_set = MonetizationLogic.passState(nil, GameConfig.Monetization.NeonSetPassId) })
+		eq("neon equip with config id, unanswered -> checking", c2, "checking")
 		-- レシート（来ないはず）: 知らない商品
 		local w = newWorld()
 		local deps = depsFor(w)

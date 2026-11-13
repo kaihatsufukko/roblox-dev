@@ -133,7 +133,7 @@ return function()
 	H.section("I5: 印を true にすれば戻る")
 	do
 		H.withEffectReady({ Skin = true, Landing = true, Emote = true, Title = true }, function()
-			eq("Ball skins back", #ShopCatalog.list("Skin", "Ball"), 4)
+			eq("Ball skins back (4 + golden ball with real id)", #ShopCatalog.list("Skin", "Ball"), 5)
 			eq("landing back", ShopCatalog.list("Landing")[1].id, "land_dust")
 			check("emote back", #ShopCatalog.list("Emote") > 0)
 			eq("all 5 tabs", #ShopCatalog.listedTabs(), 5)
