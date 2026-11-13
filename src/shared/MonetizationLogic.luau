@@ -148,6 +148,27 @@ function MonetizationLogic.gateFinish(g: SaveGate): boolean
 	return false
 end
 
+-- warn をキーごと（Game Pass の ID）に interval 秒に1回までにまとめる（監査 4852d50【中】）。
+-- 出さなかった分は数えておき、次に出す warn に「ほか N 回」として付ける
+export type WarnThrottle = { lastAt: { [any]: number }, suppressed: { [any]: number } }
+
+function MonetizationLogic.newWarnThrottle(): WarnThrottle
+	return { lastAt = {}, suppressed = {} }
+end
+
+-- 失敗を1回記録する。(出すか, 前に出してから出さなかった回数)。出すときは数を 0 に戻す
+function MonetizationLogic.warnThrottleHit(t: WarnThrottle, key: any, now: number, interval: number): (boolean, number)
+	local last = t.lastAt[key]
+	if last ~= nil and now - last < interval then
+		t.suppressed[key] = (t.suppressed[key] or 0) + 1
+		return false, 0
+	end
+	local skipped = t.suppressed[key] or 0
+	t.lastAt[key] = now
+	t.suppressed[key] = nil
+	return true, skipped
+end
+
 -- その PurchaseId をもう付与したか
 function MonetizationLogic.hasPurchase(profile: ProfileLogic.Profile, purchaseId: string): boolean
 	return table.find(profile.purchaseIds, purchaseId) ~= nil

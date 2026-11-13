@@ -73,7 +73,7 @@
 
 | 項目 | 今のコード |
 |---|---|
-| 2倍パスの所持 | 入室時に `UserOwnsGamePassAsync` を pcall。失敗したら 5 秒あけて最大 3 回（`CHECK_ATTEMPTS` / `CHECK_RETRY_DELAY`）。`PromptGamePassPurchaseFinished` の `wasPurchased` だけでは `Owned` にせず、`UserOwnsGamePassAsync` を聞き直して true なら `Owned`（その間は `Unknown`、失敗・false は 5 秒あけて最大 5 回。`PassChecker.confirmPurchase`。監査 中2）。遅れて来た false で true を消さない（`mergePassCheck`） |
+| 2倍パスの所持 | 入室時に `UserOwnsGamePassAsync` を pcall。失敗したら 5 秒あけて最大 3 回（`CHECK_ATTEMPTS` / `CHECK_RETRY_DELAY`）。3回とも失敗したら、その人×パスの再確認を `PassCheckFailCooldown`（60）秒始めない（購入直後の確認は止めない）。失敗の warn はパスごとに `PassCheckWarnInterval`（60）秒に1回まで（監査 4852d50【中】）。`PromptGamePassPurchaseFinished` の `wasPurchased` だけでは `Owned` にせず、`UserOwnsGamePassAsync` を聞き直して true なら `Owned`（その間は `Unknown`、失敗・false は 5 秒あけて最大 5 回。`PassChecker.confirmPurchase`。監査 中2）。遅れて来た false で true を消さない（`mergePassCheck`） |
 | 30分ブーストの ProcessReceipt | `receiptAction` で判定 → `applyBoostPurchase`（延長＋`PurchaseId` 記録）→ `DataService.saveNow` → 成功で `PurchaseGranted`、失敗で `undoBoostPurchase` して `NotProcessedYet` |
 | `PurchaseId` の記録 | `profile.purchaseIds`（古い順、最大 `ProfileLogic.PurchaseIdsMax = 150` 件。超えたら古いものから捨てる。1件 128 文字まで） |
 | 同じ人の購入を1つずつ | `receiptBusy[userId]` |

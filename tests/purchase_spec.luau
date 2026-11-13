@@ -787,17 +787,20 @@ return function()
 			return true
 		end)())
 		check("profileView 省略: passes は空", type(view.passes) ~= "table" or next(view.passes) == nil)
-		-- canEquip: passStates を渡さないと Game Pass の物は装備できない
-		for _, e in ShopCatalog.Entries do
-			if e.pass ~= nil and e.category ~= "Emote" then
-				local ok, code = ShopLogic.canEquip(p, e.id, true)
-				check(`canEquip {e.id} 省略 -> not_owned`, not ok and code == "not_owned")
+		-- canEquip: passStates を渡さないと Game Pass の物は装備できない（売り始めたあとでも。監査 4852d50 で売る前は not_for_sale）
+		H.withGranted({ "neon_set", "skin_ball_golden" }, function()
+			for _, e in ShopCatalog.Entries do
+				if e.pass ~= nil and e.category ~= "Emote" then
+					local ok, code = ShopLogic.canEquip(p, e.id, true)
+					check(`canEquip {e.id} 省略 -> not_owned`, not ok and code == "not_owned")
+				end
 			end
-		end
+		end)
 	end
 
 	H.section("neon: canEquip 3状態（§4.5）")
-	do
+	-- 売り始めたあと（granted = true）の動き。売る前は not_for_sale（監査 4852d50【低】、audit_4852d50_spec）
+	H.withGranted({ "neon_set" }, function()
 		local p = ProfileLogic.new()
 		local function code(states: any, equip: boolean?): string
 			local _, c = ShopLogic.canEquip(p, "skin_bouncer_neonnight", equip, states)
@@ -829,7 +832,7 @@ return function()
 		-- 既存の ZENII スキンは今までどおり
 		local _, c = ShopLogic.canEquip(p, "skin_ball_melon", true, { neon_set = "Owned" })
 		eq("ZENII skin not owned still not_owned", c, "not_owned")
-	end
+	end)
 
 	H.section("neon: 購入画面・カードの状態（§4.2・§4.8・§6）")
 	do
@@ -1090,9 +1093,16 @@ return function()
 		eq("neon card (granted = false) -> Preparing", ShopLogic.passCardState("neon_set", "NotOwned", "Loaded"), "Preparing")
 		eq("neon skin card (granted = false) -> Preparing", ShopLogic.itemCardState(ShopCatalog.get("skin_crate_neonnight") :: any, {}, nil, 99999, true, false, "NotOwned"), "Preparing")
 		local _, c = ShopLogic.canEquip(ProfileLogic.new(), "skin_crate_neonnight", true, { neon_set = MonetizationLogic.passState(nil, 0) })
-		eq("neon equip with id 0 -> not_owned", c, "not_owned")
+		-- 売る前（granted = false）は所持の状態に関係なく装備させない（監査 4852d50【低】）
+		eq("neon equip with id 0 (granted = false) -> not_for_sale", c, "not_for_sale")
 		local _, c2 = ShopLogic.canEquip(ProfileLogic.new(), "skin_crate_neonnight", true, { neon_set = MonetizationLogic.passState(nil, GameConfig.Monetization.NeonSetPassId) })
-		eq("neon equip with config id, unanswered -> checking", c2, "checking")
+		eq("neon equip with config id, unanswered (granted = false) -> not_for_sale", c2, "not_for_sale")
+		H.withGranted({ "neon_set" }, function()
+			local _, c3 = ShopLogic.canEquip(ProfileLogic.new(), "skin_crate_neonnight", true, { neon_set = MonetizationLogic.passState(nil, 0) })
+			eq("neon equip with id 0 (granted) -> not_owned", c3, "not_owned")
+			local _, c4 = ShopLogic.canEquip(ProfileLogic.new(), "skin_crate_neonnight", true, { neon_set = MonetizationLogic.passState(nil, GameConfig.Monetization.NeonSetPassId) })
+			eq("neon equip with config id, unanswered (granted) -> checking", c4, "checking")
+		end)
 		-- レシート（来ないはず）: 知らない商品
 		local w = newWorld()
 		local deps = depsFor(w)

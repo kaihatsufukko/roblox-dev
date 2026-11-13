@@ -92,6 +92,9 @@ end
 
 local publish: (Player) -> ()
 
+-- 所持の確認の失敗の warn はパスごとに1分1回まで（API 不調のときにあふれないように。監査 4852d50【中】）
+local passWarnThrottle = MonetizationLogic.newWarnThrottle()
+
 local checker = PassChecker.new({
 	passId = function(key: string): any
 		local f = PASS_IDS[key]
@@ -102,7 +105,16 @@ local checker = PassChecker.new({
 			return MarketplaceService:UserOwnsGamePassAsync(player.UserId, passId)
 		end)
 		if not ok then
-			warn(`[MonetizationService] Game Pass {passId} の確認に失敗 {player.UserId}: {owns}`)
+			local show, skipped = MonetizationLogic.warnThrottleHit(
+				passWarnThrottle,
+				passId,
+				os.clock(),
+				GameConfig.Monetization.PassCheckWarnInterval
+			)
+			if show then
+				local more = if skipped > 0 then `（前の warn のあと、ほか {skipped} 回失敗）` else ""
+				warn(`[MonetizationService] Game Pass {passId} の確認に失敗 {player.UserId}: {owns}{more}`)
+			end
 			return false, false
 		end
 		return true, owns == true
@@ -119,6 +131,7 @@ local checker = PassChecker.new({
 	-- 購入の確認の待ちを区切って、確認中にほかの確認が Owned を書いたらすぐお知らせ（RobuxGranted）を出す
 	confirmPollInterval = GameConfig.Monetization.PassConfirmPollInterval,
 	clock = os.clock,
+	failCooldown = GameConfig.Monetization.PassCheckFailCooldown,
 })
 
 local function stateOf(player: Player, key: string): MonetizationLogic.PassState
@@ -235,7 +248,8 @@ local function fireGranted(player: Player, payload: { [string]: any })
 end
 
 local function refreshInBackground(player: Player, key: string)
-	if checker:state(player, key) ~= "Unknown" or not isPresent(player) then
+	-- 前の確認が全部失敗して休み中なら、裏の確認を始めない（PassChecker.refresh も同じ判定で止まる。監査 4852d50【中】）
+	if checker:state(player, key) ~= "Unknown" or not isPresent(player) or checker:isCoolingDown(player, key) then
 		return
 	end
 	task.spawn(function()

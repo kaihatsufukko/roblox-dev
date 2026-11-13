@@ -4,7 +4,8 @@
 --
 --   - キーごと（"double_pass" / "neon_set"、あとで単品限定スキンの id）に、プレイヤーごとの true / false / nil を持つ。
 --     nil = わからない（未確認・確認失敗）。状態は MonetizationLogic.passState（仮 ID なら "NotOwned"）
---   - 確認に失敗したら retryDelay 秒あけて attempts 回までやり直す。確認中・確認済みなら何もしない
+--   - 確認に失敗したら retryDelay 秒あけて attempts 回までやり直す。確認中・確認済みなら何もしない。
+--     全部失敗したら failCooldown 秒（既定 60）その人・そのキーの refresh を始めない（confirmPurchase は止めない）
 --   - 一度 true になったら、あとから来た false で消さない（MonetizationLogic.mergePassCheck）
 --   - 購入の知らせ（wasPurchased）だけでは Owned にしない。confirmPurchase で Roblox に聞き直して true のときだけ
 --   - 所持は保存データに書かない（毎回 Roblox に聞く。§4.3）
@@ -33,6 +34,9 @@ export type Deps = {
 	-- nil なら区切らない（MonetizationService は GameConfig.Monetization.PassConfirmPollInterval を渡す）
 	confirmPollInterval: number?,
 	clock: (() -> number)?, -- 秒の時計（既定 os.clock）
+	-- refresh が attempts 回とも失敗したら、その人・そのキーの refresh をこの秒数始めない
+	-- （既定 GameConfig.Monetization.PassCheckFailCooldown。購入の確認中・confirmPurchase には効かない。監査 4852d50【中】）
+	failCooldown: number?,
 }
 
 export type Checker = typeof(setmetatable(
@@ -43,13 +47,14 @@ export type Checker = typeof(setmetatable(
 		confirming: { [any]: { [string]: boolean } },
 		confirmRefreshAt: { [any]: { [string]: number } }, -- 購入の確認中に refresh を始めた時刻
 		discards: { [any]: { [string]: () -> () } }, -- 購入の確認中の discardPending（呼んだら消す。1回だけ）
+		failUntil: { [any]: { [string]: number } }, -- refresh が全部失敗したあと、次の refresh を始めてよい時刻
 	},
 	PassChecker
 ))
 
 function PassChecker.new(deps: Deps): Checker
 	return setmetatable(
-		{ deps = deps, cache = {}, checking = {}, confirming = {}, confirmRefreshAt = {}, discards = {} },
+		{ deps = deps, cache = {}, checking = {}, confirming = {}, confirmRefreshAt = {}, discards = {}, failUntil = {} },
 		PassChecker
 	)
 end
@@ -58,6 +63,27 @@ end
 function PassChecker.cached(self: Checker, player: any, key: string): boolean?
 	local t = self.cache[player]
 	return if t then t[key] else nil
+end
+
+local function clockNow(self: Checker): number
+	return (self.deps.clock or os.clock)()
+end
+
+local function clearFail(self: Checker, player: any, key: string)
+	local t = self.failUntil[player]
+	if t then
+		t[key] = nil
+	end
+end
+
+-- refresh が全部失敗したあとの休み中か（購入の確認中は休まない。監査 4852d50【中】）
+function PassChecker.isCoolingDown(self: Checker, player: any, key: string): boolean
+	if self:isConfirming(player, key) then
+		return false
+	end
+	local t = self.failUntil[player]
+	local untilAt = if t then t[key] else nil
+	return untilAt ~= nil and clockNow(self) < untilAt
 end
 
 -- 今の状態（キャッシュだけ。待たない）
@@ -120,9 +146,12 @@ function PassChecker.refresh(self: Checker, player: any, key: string): Monetizat
 	if self:state(player, key) ~= "Unknown" or (busy and busy[key]) or not self.deps.isPresent(player) then
 		return self:state(player, key)
 	end
+	if self:isCoolingDown(player, key) then
+		return self:state(player, key) -- 前の refresh が全部失敗した: しばらく聞かない（監査 4852d50【中】）
+	end
 	if self:isConfirming(player, key) then
 		-- 購入の確認中は、始めるのを confirmRefreshInterval 秒に1回までにする（Unknown の間に何度も聞かない。監査 C）
-		local now = (self.deps.clock or os.clock)()
+		local now = clockNow(self)
 		local interval = self.deps.confirmRefreshInterval or GameConfig.Monetization.PassConfirmRefreshInterval
 		local at = self.confirmRefreshAt[player]
 		if at == nil then
@@ -141,8 +170,13 @@ function PassChecker.refresh(self: Checker, player: any, key: string): Monetizat
 	end
 	busy[key] = true
 	local attempts = self.deps.attempts or 3
+	local checked = false
 	for attempt = 1, attempts do
-		if not self.deps.isPresent(player) or self:checkOnce(player, key) then
+		if not self.deps.isPresent(player) then
+			break
+		end
+		if self:checkOnce(player, key) then
+			checked = true
 			break
 		end
 		if attempt < attempts then
@@ -152,6 +186,17 @@ function PassChecker.refresh(self: Checker, player: any, key: string): Monetizat
 	local after = self.checking[player]
 	if after then
 		after[key] = nil
+	end
+	if checked then
+		clearFail(self, player, key)
+	elseif after ~= nil and self.deps.isPresent(player) and not self:isConfirming(player, key) then
+		-- 全部失敗した（退出・購入の確認中は除く）: failCooldown 秒は次の refresh を始めない（監査 4852d50【中】）
+		local t = self.failUntil[player]
+		if t == nil then
+			t = {}
+			self.failUntil[player] = t
+		end
+		t[key] = clockNow(self) + (self.deps.failCooldown or GameConfig.Monetization.PassCheckFailCooldown)
 	end
 	return self:state(player, key)
 end
@@ -192,6 +237,8 @@ function PassChecker.confirmPurchase(
 		return false
 	end
 	confirming[key] = true
+	-- 購入したら休みを解く（この確認はクールダウンに関係なく聞く。終わっても Unknown なら次の refresh はすぐ聞ける）
+	clearFail(self, player, key)
 	if onStart then
 		pcall(onStart)
 	end
@@ -292,6 +339,7 @@ function PassChecker.forget(self: Checker, player: any)
 	self.confirming[player] = nil
 	self.confirmRefreshAt[player] = nil
 	self.discards[player] = nil
+	self.failUntil[player] = nil
 end
 
 return PassChecker

@@ -111,7 +111,8 @@ end
 
 -- 装備の可否（ui-spec.md §5.3 ShopEquip #5〜#7）。equip = false は「はずす」（スキンだけ）。
 -- Game Pass の物（purchase-grant-spec.md §4.5）: はずすのは状態に関係なく ok、Owned → ok、
--- Unknown → "checking"（確認中。持っていないとは言わない）、NotOwned・仮 ID・passStates なし → "not_owned"
+-- 売る前（ShopCatalog.isListed / isRobuxForSale のどちらかが false）→ "not_for_sale"（監査 4852d50【低】）、
+-- Unknown → "checking"（確認中。持っていないとは言わない）、NotOwned・passStates なし → "not_owned"
 function ShopLogic.canEquip(
 	profile: ProfileLogic.Profile,
 	itemId: any,
@@ -137,6 +138,11 @@ function ShopLogic.canEquip(
 	if entry.pass ~= nil then
 		if equip == false then
 			return true, "ok", entry -- 7a: はずすのは持っていなくてもできる
+		end
+		-- 売る前の物（ショップに出していない・granted = false・仮 ID）は、持っていても装備させない（監査 4852d50【低】）
+		local product = ShopCatalog.getRobux(entry.pass)
+		if product == nil or not ShopCatalog.isListed(entry) or not ShopLogic.isRobuxForSale(product) then
+			return false, "not_for_sale", entry
 		end
 		local state = if passStates then passStates[entry.pass] else nil
 		if state == "Owned" then

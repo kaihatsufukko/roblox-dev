@@ -247,6 +247,7 @@ require("./audit_ui_low_spec")()
 require("./audit_7a2d3ab_spec")()
 require("./audit_1da0dff_spec")()
 require("./audit_ce8ddbe_spec")()
+require("./audit_4852d50_spec")()
 
 print("")
 print(`Results: {Harness.passed} passed, {Harness.failed} failed`)

@@ -535,9 +535,16 @@ return function()
 		eq("limited: neon_set does not unlock it", CosmeticLogic.resolveSkin(p, "Ball", { neon_set = true }, true), nil)
 		eq("limited: refund keeps saved equip", p.equippedSkins.Ball, LIMITED_ID)
 		-- 装備も同じ判定（canEquip の Game Pass の流れ）
-		eq("limited canEquip Owned -> ok", select(2, ShopLogic.canEquip(p, LIMITED_ID, true, { [LIMITED_ID] = "Owned" })), "ok")
-		eq("limited canEquip Unknown -> checking", select(2, ShopLogic.canEquip(p, LIMITED_ID, true, { [LIMITED_ID] = "Unknown" })), "checking")
-		eq("limited canEquip NotOwned -> not_owned", select(2, ShopLogic.canEquip(p, LIMITED_ID, true, { [LIMITED_ID] = "NotOwned" })), "not_owned")
+		-- 今（Skin を出さない・granted = false）は持っていても装備できない（監査 4852d50【低】）
+		eq("limited canEquip Owned before sale -> not_for_sale", select(2, ShopLogic.canEquip(p, LIMITED_ID, true, { [LIMITED_ID] = "Owned" })), "not_for_sale")
+		-- 売り始めたら（Skin を出す・granted = true）所持の3状態で決まる
+		H.withEffectReady(nil, function()
+			H.withGranted({ LIMITED_ID }, function()
+				eq("limited canEquip Owned -> ok", select(2, ShopLogic.canEquip(p, LIMITED_ID, true, { [LIMITED_ID] = "Owned" })), "ok")
+				eq("limited canEquip Unknown -> checking", select(2, ShopLogic.canEquip(p, LIMITED_ID, true, { [LIMITED_ID] = "Unknown" })), "checking")
+				eq("limited canEquip NotOwned -> not_owned", select(2, ShopLogic.canEquip(p, LIMITED_ID, true, { [LIMITED_ID] = "NotOwned" })), "not_owned")
+			end)
+		end)
 		-- ZENII では買えない
 		local rich = ProfileLogic.new()
 		rich.zenii = 1000000

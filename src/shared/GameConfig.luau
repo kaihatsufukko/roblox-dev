@@ -285,6 +285,11 @@ GameConfig.Monetization = {
 	PassConfirmRefreshInterval = 30,
 	-- 購入の確認の待ちをこの秒数ごとに区切り、ほかの確認が Owned を書いていたら待ちを切り上げてお知らせを出す
 	PassConfirmPollInterval = 1,
+	-- 所持の確認（PassChecker.refresh）が attempts 回とも失敗したら、その人・そのパスの次の確認をこの秒数始めない
+	-- （API 不調のときにラウンド終わり・ショップのたびにやり直さない。購入の確認 confirmPurchase は止めない。監査 4852d50【中】）
+	PassCheckFailCooldown = 60,
+	-- 所持の確認の失敗の warn は、パスごとにこの秒数に1回まで（残りは数だけ次の warn に付ける）
+	PassCheckWarnInterval = 60,
 }
 
 -- ショップ（ui-spec.md §2）。価格は ShopCatalog（economy-and-shop.md の確定値）

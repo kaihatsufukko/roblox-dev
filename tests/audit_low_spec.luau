@@ -179,6 +179,7 @@ return function()
 		-- 確認中でなければ制限なし（今まで通り）
 		local cn, ln = setup({})
 		cn.deps.attempts = 1
+		cn.deps.failCooldown = 0 -- 全部失敗したあとの休み（監査 4852d50）は audit_4852d50_spec で試す
 		cn:refresh(P, "neon_set")
 		cn:refresh(P, "neon_set")
 		eq("no limit when not confirming", ln.calls, 2)

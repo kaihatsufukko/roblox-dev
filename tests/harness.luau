@@ -49,4 +49,23 @@ function Harness.withEffectReady(ready: { [string]: boolean }?, fn: () -> ())
 	end
 end
 
+-- Robux 商品（keys）を granted = true にして fn を呼び、必ず元に戻す（売り始めたあとの動きを試す。監査 4852d50【低】）
+function Harness.withGranted(keys: { string }, fn: () -> ())
+	local ShopCatalog = require("../src/shared/ShopCatalog")
+	local saved = {}
+	for _, key in keys do
+		local product = ShopCatalog.getRobux(key) :: any
+		assert(product ~= nil, `unknown robux product {key}`)
+		saved[product] = product.granted
+		product.granted = true
+	end
+	local ok, err = pcall(fn)
+	for product, v in saved do
+		product.granted = v
+	end
+	if not ok then
+		error(err, 0)
+	end
+end
+
 return Harness

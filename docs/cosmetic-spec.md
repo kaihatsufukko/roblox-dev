@@ -67,7 +67,7 @@
 | 当たり判定 | `HitService` は**本体の `part.Size`** で Spherecast / Blockcast と重なり判定をする。相手のキャラだけを `Include` で見るので、飾りは判定に入らない |
 | 床の拾える物 | `ItemSpawnService` が `ItemFactory.makePickup` で作る（だれの物でもない）。拾うとモデルは**消え**、サーバーの `heldItemId` / `heldUses` が変わるだけ（手に持つモデルは無い）。投げるたびに**新しい Part** を作る |
 | 装備の保存 | `profile.equippedSkins: { [物の id]: スキンの id }`（v4）。無い物は元の見た目 |
-| 装備のときの確認 | `ShopService.onEquip` → `ShopLogic.canEquip`（フェーズ・データ・カタログ・所持。Game Pass の物は `Owned` → ok、`Unknown` → `checking`、`NotOwned` → `not_owned`） |
+| 装備のときの確認 | `ShopService.onEquip` → `ShopLogic.canEquip`（フェーズ・データ・カタログ・所持。Game Pass の物は、売る前（`ShopCatalog.isListed` か `ShopLogic.isRobuxForSale` が false）→ `not_for_sale`（監査 4852d50【低】）、`Owned` → ok、`Unknown` → `checking`、`NotOwned` → `not_owned`） |
 | 今の装備（所持していない物を外した表） | `ShopLogic.equippedState(profile, passes).skins`。保存データの値は消さない |
 | Game Pass の所持 | `MonetizationService.passStates(player)`（キャッシュだけ。待たない。`Unknown` なら裏で確かめ直す）。今のキーは `double_pass` と `neon_set` |
 | ショップに出すか | `GameConfig.Shop.EffectReady.Skin = false`（8f99b69）。スキンとネオンスキンセットのカードは出ない。ZENII の購入も `not_for_sale` |
