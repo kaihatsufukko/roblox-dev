@@ -92,33 +92,23 @@ end
 
 local publish: (Player) -> ()
 
--- 所持の確認の失敗の warn はパスごとに1分1回まで（API 不調のときにあふれないように。監査 4852d50【中】）
-local passWarnThrottle = MonetizationLogic.newWarnThrottle()
-
 local checker = PassChecker.new({
 	passId = function(key: string): any
 		local f = PASS_IDS[key]
 		return if f then f() else 0
 	end,
-	ownsAsync = function(player: any, passId: number): (boolean, boolean)
-		local ok, owns = pcall(function()
+	-- 所持の確認の失敗の warn はパスごとに1分1回まで（API 不調のときにあふれないように。監査 4852d50【中】）。
+	-- 中身は MonetizationLogic.makeOwnsAsync（Lune でテスト）
+	ownsAsync = MonetizationLogic.makeOwnsAsync({
+		call = function(player: any, passId: number): any
 			return MarketplaceService:UserOwnsGamePassAsync(player.UserId, passId)
-		end)
-		if not ok then
-			local show, skipped = MonetizationLogic.warnThrottleHit(
-				passWarnThrottle,
-				passId,
-				os.clock(),
-				GameConfig.Monetization.PassCheckWarnInterval
-			)
-			if show then
-				local more = if skipped > 0 then `（前の warn のあと、ほか {skipped} 回失敗）` else ""
-				warn(`[MonetizationService] Game Pass {passId} の確認に失敗 {player.UserId}: {owns}{more}`)
-			end
-			return false, false
-		end
-		return true, owns == true
-	end,
+		end,
+		warn = function(message: string)
+			warn(message)
+		end,
+		clock = os.clock,
+		interval = GameConfig.Monetization.PassCheckWarnInterval,
+	}),
 	wait = function(seconds: number)
 		task.wait(seconds)
 	end,
@@ -132,6 +122,10 @@ local checker = PassChecker.new({
 	confirmPollInterval = GameConfig.Monetization.PassConfirmPollInterval,
 	clock = os.clock,
 	failCooldown = GameConfig.Monetization.PassCheckFailCooldown,
+	-- 全部失敗して休みに入ったら、休み明けに1回だけ確認し直す（退出・確認済みなら何もしない。監査 074b98a【低】）
+	schedule = function(seconds: number, fn: () -> ())
+		task.delay(seconds, fn)
+	end,
 })
 
 local function stateOf(player: Player, key: string): MonetizationLogic.PassState
@@ -248,8 +242,9 @@ local function fireGranted(player: Player, payload: { [string]: any })
 end
 
 local function refreshInBackground(player: Player, key: string)
-	-- 前の確認が全部失敗して休み中なら、裏の確認を始めない（PassChecker.refresh も同じ判定で止まる。監査 4852d50【中】）
-	if checker:state(player, key) ~= "Unknown" or not isPresent(player) or checker:isCoolingDown(player, key) then
+	-- Unknown でない・退出した・確認中・前の確認が全部失敗して休み中なら、裏の確認を始めない
+	-- （休み明けの確認は PassChecker が予約済み。監査 4852d50【中】・074b98a【低】）
+	if not checker:canStartRefresh(player, key) then
 		return
 	end
 	task.spawn(function()

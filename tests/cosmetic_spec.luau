@@ -403,32 +403,34 @@ return function()
 		eq("non-string equip value -> nil", resolve(weird, "Ball", {}, true), nil)
 		eq("non-string itemId -> nil", resolve(richProfile(), 5, {}, true), nil)
 
-		-- ネオンスキン
+		-- ネオンスキン（売っているとき。売る前は持っていても付けない: audit_074b98a_spec）
 		local n = ProfileLogic.new()
 		n.equippedSkins.Ball = "skin_ball_neonnight"
-		eq("neon: passes true -> id", resolve(n, "Ball", { neon_set = true }, true), "skin_ball_neonnight")
-		eq("neon: passes false -> nil", resolve(n, "Ball", { neon_set = false }, true), nil)
-		eq("neon: Unknown (passesFromStates) -> nil", resolve(n, "Ball", ShopLogic.passesFromStates({ neon_set = "Unknown" }), true), nil)
-		eq("neon: no key -> nil", resolve(n, "Ball", {}, true), nil)
-		eq("neon: passes nil -> nil", resolve(n, "Ball", nil, true), nil)
-		eq("neon: Owned (passesFromStates) -> id", resolve(n, "Ball", ShopLogic.passesFromStates({ neon_set = "Owned" }), true), "skin_ball_neonnight")
-		-- 返金: true -> false で元の見た目。保存した装備は消えない
-		local before = resolve(n, "Ball", { neon_set = true }, true)
-		local after = resolve(n, "Ball", { neon_set = false }, true)
-		check("refund: true -> false gives nil", before == "skin_ball_neonnight" and after == nil)
-		eq("refund: saved equip kept", n.equippedSkins.Ball, "skin_ball_neonnight")
-		eq("re-buy: back without re-equip", resolve(n, "Ball", { neon_set = true }, true), "skin_ball_neonnight")
-		-- 緊急停止
-		eq("applySkins false -> nil (owned ZENII)", resolve(richProfile(), "Ball", {}, false), nil)
-		eq("applySkins false -> nil (neon owned)", resolve(n, "Ball", { neon_set = true }, false), nil)
-		do
-			local saved = GameConfig.Cosmetic.ApplySkins
-			GameConfig.Cosmetic.ApplySkins = false
-			local off = resolve(n, "Ball", { neon_set = true })
-			GameConfig.Cosmetic.ApplySkins = saved
-			eq("applySkins omitted reads GameConfig (false -> nil)", off, nil)
-			eq("applySkins omitted reads GameConfig (true -> id)", resolve(n, "Ball", { neon_set = true }), "skin_ball_neonnight")
-		end
+		H.withEffectReady(nil, function()
+			H.withGranted({ "neon_set" }, function()
+				eq("neon: passes true -> id", resolve(n, "Ball", { neon_set = true }, true), "skin_ball_neonnight")
+				eq("neon: passes false -> nil", resolve(n, "Ball", { neon_set = false }, true), nil)
+				eq("neon: Unknown (passesFromStates) -> nil", resolve(n, "Ball", ShopLogic.passesFromStates({ neon_set = "Unknown" }), true), nil)
+				eq("neon: no key -> nil", resolve(n, "Ball", {}, true), nil)
+				eq("neon: passes nil -> nil", resolve(n, "Ball", nil, true), nil)
+				eq("neon: Owned (passesFromStates) -> id", resolve(n, "Ball", ShopLogic.passesFromStates({ neon_set = "Owned" }), true), "skin_ball_neonnight")
+				-- 返金: true -> false で元の見た目。保存した装備は消えない
+				local before = resolve(n, "Ball", { neon_set = true }, true)
+				local after = resolve(n, "Ball", { neon_set = false }, true)
+				check("refund: true -> false gives nil", before == "skin_ball_neonnight" and after == nil)
+				eq("refund: saved equip kept", n.equippedSkins.Ball, "skin_ball_neonnight")
+				eq("re-buy: back without re-equip", resolve(n, "Ball", { neon_set = true }, true), "skin_ball_neonnight")
+				-- 緊急停止
+				eq("applySkins false -> nil (owned ZENII)", resolve(richProfile(), "Ball", {}, false), nil)
+				eq("applySkins false -> nil (neon owned)", resolve(n, "Ball", { neon_set = true }, false), nil)
+				local saved = GameConfig.Cosmetic.ApplySkins
+				GameConfig.Cosmetic.ApplySkins = false
+				local off = resolve(n, "Ball", { neon_set = true })
+				GameConfig.Cosmetic.ApplySkins = saved
+				eq("applySkins omitted reads GameConfig (false -> nil)", off, nil)
+				eq("applySkins omitted reads GameConfig (true -> id)", resolve(n, "Ball", { neon_set = true }), "skin_ball_neonnight")
+			end)
+		end)
 		-- EffectReady.Skin が true でも false でも同じ
 		local results: { [string]: string } = {}
 		for _, flag in { true, false } do
@@ -529,7 +531,12 @@ return function()
 		-- 所持あり・なし・返金で付く・付かない（ネオンスキンセットと同じしくみ）
 		local p = ProfileLogic.new()
 		p.equippedSkins.Ball = LIMITED_ID
-		eq("limited: Owned -> id", CosmeticLogic.resolveSkin(p, "Ball", ShopLogic.passesFromStates({ [LIMITED_ID] = "Owned" }), true), LIMITED_ID)
+		H.withEffectReady(nil, function()
+			H.withGranted({ LIMITED_ID }, function()
+				eq("limited: Owned (on sale) -> id", CosmeticLogic.resolveSkin(p, "Ball", ShopLogic.passesFromStates({ [LIMITED_ID] = "Owned" }), true), LIMITED_ID)
+			end)
+		end)
+		eq("limited: Owned before sale -> nil", CosmeticLogic.resolveSkin(p, "Ball", ShopLogic.passesFromStates({ [LIMITED_ID] = "Owned" }), true), nil)
 		eq("limited: NotOwned -> nil", CosmeticLogic.resolveSkin(p, "Ball", ShopLogic.passesFromStates({ [LIMITED_ID] = "NotOwned" }), true), nil)
 		eq("limited: Unknown -> nil", CosmeticLogic.resolveSkin(p, "Ball", ShopLogic.passesFromStates({ [LIMITED_ID] = "Unknown" }), true), nil)
 		eq("limited: neon_set does not unlock it", CosmeticLogic.resolveSkin(p, "Ball", { neon_set = true }, true), nil)

@@ -694,20 +694,26 @@ return function()
 		local st = equippedStateLoose(p)
 		check("equippedState drops neon without pass", st.skins.Ball == nil and st.skins.Crate == nil)
 		check("saved equip value kept", p.equippedSkins.Ball == "skin_ball_neonnight")
-		local st2 = ShopLogic.equippedState(p, { neon_set = true })
-		check("equippedState returns neon with pass", st2.skins.Ball == "skin_ball_neonnight" and st2.skins.Crate == "skin_crate_neonnight")
+		-- 持っていて売っている（Skin を出す・granted = true）ときだけ付く（売る前は外す。監査 074b98a【中】）
+		H.withGranted({ "neon_set" }, function()
+			local st2 = ShopLogic.equippedState(p, { neon_set = true })
+			check("equippedState returns neon with pass", st2.skins.Ball == "skin_ball_neonnight" and st2.skins.Crate == "skin_crate_neonnight")
+		end)
+		check("equippedState drops neon with pass before sale", ShopLogic.equippedState(p, { neon_set = true }).skins.Ball == nil)
 		-- profileView
 		local view = ShopLogic.profileView(p, "robux", { neon_set = false })
 		check("profileView without pass: no neon owned/equipped", not table.find(view.owned, "skin_ball_neonnight") and view.equipped.skins.Ball == nil)
-		local view2 = ShopLogic.profileView(p, "robux", { neon_set = true })
-		check("profileView with pass: 5 neon owned", (function()
-			for _, id in NEON_IDS do
-				if not table.find(view2.owned, id) then
-					return false
+		H.withGranted({ "neon_set" }, function()
+			local view2 = ShopLogic.profileView(p, "robux", { neon_set = true })
+			check("profileView with pass: 5 neon owned", (function()
+				for _, id in NEON_IDS do
+					if not table.find(view2.owned, id) then
+						return false
+					end
 				end
-			end
-			return view2.equipped.skins.Ball == "skin_ball_neonnight"
-		end)())
+				return view2.equipped.skins.Ball == "skin_ball_neonnight"
+			end)())
+		end)
 		-- canPurchase（ZENII）
 		local rich = ProfileLogic.new()
 		rich.zenii = 1_000_000

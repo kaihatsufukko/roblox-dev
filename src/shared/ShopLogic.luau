@@ -109,6 +109,17 @@ function ShopLogic.applyPurchase(profile: ProfileLogic.Profile, entry: ShopCatal
 	return profile.zenii
 end
 
+-- Game Pass の物（entry.pass）を今売っているか: ショップに出していて（ShopCatalog.isListed）、
+-- その Game Pass が売れる状態（本物の ID・granted = true。isRobuxForSale）。Game Pass でない物は false。
+-- 売る前の物は、持っていても装備できず（canEquip）、装備の記録があっても付けない（equippedState。監査 074b98a【中】）
+function ShopLogic.isPassItemOnSale(entry: ShopCatalog.ShopEntry): boolean
+	if entry.pass == nil then
+		return false
+	end
+	local product = ShopCatalog.getRobux(entry.pass)
+	return product ~= nil and ShopCatalog.isListed(entry) and ShopLogic.isRobuxForSale(product)
+end
+
 -- 装備の可否（ui-spec.md §5.3 ShopEquip #5〜#7）。equip = false は「はずす」（スキンだけ）。
 -- Game Pass の物（purchase-grant-spec.md §4.5）: はずすのは状態に関係なく ok、Owned → ok、
 -- 売る前（ShopCatalog.isListed / isRobuxForSale のどちらかが false）→ "not_for_sale"（監査 4852d50【低】）、
@@ -140,8 +151,7 @@ function ShopLogic.canEquip(
 			return true, "ok", entry -- 7a: はずすのは持っていなくてもできる
 		end
 		-- 売る前の物（ショップに出していない・granted = false・仮 ID）は、持っていても装備させない（監査 4852d50【低】）
-		local product = ShopCatalog.getRobux(entry.pass)
-		if product == nil or not ShopCatalog.isListed(entry) or not ShopLogic.isRobuxForSale(product) then
+		if not ShopLogic.isPassItemOnSale(entry) then
 			return false, "not_for_sale", entry
 		end
 		local state = if passStates then passStates[entry.pass] else nil
@@ -202,18 +212,26 @@ end
 
 -- 今の装備（保存データの値のうち、カタログにあって所持しているものだけ。それ以外は標準に戻す）。
 -- 返す表から外すだけで、保存データ（profile.equippedSkins）の値は消さない（Game Pass が Unknown の間も残り、
--- Owned と確認できたら自動で戻る。purchase-grant-spec.md §4.3）
+-- Owned と確認できたら自動で戻る。purchase-grant-spec.md §4.3）。
+-- Game Pass の物は、売る前（isPassItemOnSale が false）なら持っていても外す（記録は残すので、売り始めれば自動で戻る。
+-- 監査 074b98a【中】。投げるときの CosmeticLogic.resolveSkin もこれを使う）
 function ShopLogic.equippedState(profile: ProfileLogic.Profile, passes: Passes): EquippedState
+	local function usable(entry: ShopCatalog.ShopEntry): boolean
+		if entry.pass ~= nil and not ShopLogic.isPassItemOnSale(entry) then
+			return false
+		end
+		return ShopLogic.isOwned(profile, entry, passes)
+	end
 	local skins = {}
 	for target, id in profile.equippedSkins do
 		local entry = ShopCatalog.get(id)
-		if entry and entry.category == "Skin" and entry.targetItemId == target and ShopLogic.isOwned(profile, entry, passes) then
+		if entry and entry.category == "Skin" and entry.targetItemId == target and usable(entry) then
 			skins[target] = id
 		end
 	end
 	local function pick(id: string, category: ShopCatalog.Category, default: string): string
 		local entry = ShopCatalog.get(id)
-		if entry and entry.category == category and ShopLogic.isOwned(profile, entry, passes) then
+		if entry and entry.category == category and usable(entry) then
 			return id
 		end
 		return default

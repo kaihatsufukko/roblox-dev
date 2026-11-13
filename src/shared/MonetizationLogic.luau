@@ -169,6 +169,35 @@ function MonetizationLogic.warnThrottleHit(t: WarnThrottle, key: any, now: numbe
 	return true, skipped
 end
 
+-- PassChecker の deps.ownsAsync を作る（MonetizationService が使う。Lune では call・clock・warn を差し替えて試す）。
+--   call(player, passId) が持っているかを返す（エラーを投げてよい。pcall で包む）。成功なら (true, 結果 == true)
+--   失敗したら (false, false)。warn はパスの ID ごとに interval 秒（既定 GameConfig.Monetization.PassCheckWarnInterval）に
+--   1回まで。間に出さなかった回数は次の warn に付ける（監査 4852d50【中】・074b98a【低】）
+export type OwnsAsyncOptions = {
+	call: (player: any, passId: number) -> any,
+	warn: (message: string) -> (),
+	clock: () -> number,
+	interval: number?,
+	throttle: WarnThrottle?,
+}
+
+function MonetizationLogic.makeOwnsAsync(opts: OwnsAsyncOptions): (player: any, passId: number) -> (boolean, boolean)
+	local throttle = opts.throttle or MonetizationLogic.newWarnThrottle()
+	return function(player: any, passId: number): (boolean, boolean)
+		local ok, owns = pcall(opts.call, player, passId)
+		if ok then
+			return true, owns == true
+		end
+		local interval = opts.interval or GameConfig.Monetization.PassCheckWarnInterval
+		local show, skipped = MonetizationLogic.warnThrottleHit(throttle, passId, opts.clock(), interval)
+		if show then
+			local more = if skipped > 0 then `（前の warn のあと、ほか {skipped} 回失敗）` else ""
+			opts.warn(`[MonetizationService] Game Pass {passId} の確認に失敗 {(player :: any).UserId}: {owns}{more}`)
+		end
+		return false, false
+	end
+end
+
 -- その PurchaseId をもう付与したか
 function MonetizationLogic.hasPurchase(profile: ProfileLogic.Profile, purchaseId: string): boolean
 	return table.find(profile.purchaseIds, purchaseId) ~= nil

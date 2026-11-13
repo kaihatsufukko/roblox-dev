@@ -4,7 +4,6 @@
 --         warn はパスごとに PassCheckWarnInterval 秒に1回まで。購入の確認（confirmPurchase）は止めない
 --   【低】ShopLogic.canEquip: Game Pass の物は、ショップに出していて（isListed）売っている（isRobuxForSale）ときだけ装備できる
 
-local fs = require("@lune/fs")
 local GameConfig = require("../src/shared/GameConfig")
 local H = require("./harness")
 local MonetizationLogic = require("../src/shared/MonetizationLogic")
@@ -181,7 +180,8 @@ return function()
 		check("refresh while confirming: not cooling", during[1] == false)
 		check("refresh while confirming: no cooldown recorded", during[2] == false)
 		check("after confirm: not cooling", not c3:isCoolingDown(A, "neon_set"))
-		check("refresh during confirm did ask", l3.calls >= 3)
+		-- 確認の1回目（1）＋ 確認中の refresh（3。中の待ちでの refresh は「確認中」で始まらない）＋ 確認の2回目（1）
+		eq("refresh during confirm did ask (exact)", l3.calls, 5)
 	end
 
 	H.section("4852d50 中: warn はパスごとに1分1回まで")
@@ -221,19 +221,8 @@ return function()
 		eq("180 failures in a round -> 3 warns", lines, 3)
 	end
 
-	H.section("4852d50 中: MonetizationService のつなぎ方（ソース）")
-	do
-		local src = fs.readFile("src/server/MonetizationService.luau")
-		check("ownsAsync uses warnThrottleHit", string.find(src, "MonetizationLogic.warnThrottleHit(", 1, true) ~= nil)
-		check("warn interval from GameConfig", string.find(src, "GameConfig.Monetization.PassCheckWarnInterval", 1, true) ~= nil)
-		check("passes failCooldown", string.find(src, "failCooldown = GameConfig.Monetization.PassCheckFailCooldown", 1, true) ~= nil)
-		local body = string.match(src, "local function refreshInBackground%(.-\nend\n")
-		check("refreshInBackground skips while cooling down", body ~= nil and string.find(body, "isCoolingDown", 1, true) ~= nil)
-		-- 購入の確認は今までどおり confirmPurchase（休みを見ない）
-		check("purchase still uses confirmPurchase", string.find(src, "checker:confirmPurchase(", 1, true) ~= nil)
-		local confirmSrc = string.match(fs.readFile("src/shared/PassChecker.luau"), "function PassChecker%.confirmPurchase%(.-\nend\n")
-		check("confirmPurchase does not check cooldown", confirmSrc ~= nil and string.find(confirmSrc, "isCoolingDown", 1, true) == nil)
-	end
+	-- MonetizationService のつなぎ方は、ソースの文字列ではなく動きで確かめる
+	-- （ownsAsync = MonetizationLogic.makeOwnsAsync、裏の確認の可否 = PassChecker.canStartRefresh。audit_074b98a_spec）
 
 	H.section("4852d50 低: canEquip は売る前の Game Pass の物を装備させない")
 	do

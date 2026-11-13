@@ -5,7 +5,8 @@
 --   - キーごと（"double_pass" / "neon_set"、あとで単品限定スキンの id）に、プレイヤーごとの true / false / nil を持つ。
 --     nil = わからない（未確認・確認失敗）。状態は MonetizationLogic.passState（仮 ID なら "NotOwned"）
 --   - 確認に失敗したら retryDelay 秒あけて attempts 回までやり直す。確認中・確認済みなら何もしない。
---     全部失敗したら failCooldown 秒（既定 60）その人・そのキーの refresh を始めない（confirmPurchase は止めない）
+--     全部失敗したら failCooldown 秒（既定 60）その人・そのキーの refresh を始めない（confirmPurchase は止めない）。
+--     deps.schedule があれば、休み明けに1回だけ確認し直す予約をする（監査 074b98a【低】）
 --   - 一度 true になったら、あとから来た false で消さない（MonetizationLogic.mergePassCheck）
 --   - 購入の知らせ（wasPurchased）だけでは Owned にしない。confirmPurchase で Roblox に聞き直して true のときだけ
 --   - 所持は保存データに書かない（毎回 Roblox に聞く。§4.3）
@@ -37,6 +38,9 @@ export type Deps = {
 	-- refresh が attempts 回とも失敗したら、その人・そのキーの refresh をこの秒数始めない
 	-- （既定 GameConfig.Monetization.PassCheckFailCooldown。購入の確認中・confirmPurchase には効かない。監査 4852d50【中】）
 	failCooldown: number?,
+	-- seconds 秒後に fn を1回呼ぶ（MonetizationService は task.delay）。あれば、refresh が全部失敗して休みに入ったとき、
+	-- 休み明けに1回だけ確認し直す予約をする（同じ人・同じキーで重複させない。退出・確認済みなら何もしない。監査 074b98a【低】）
+	schedule: ((seconds: number, fn: () -> ()) -> ())?,
 }
 
 export type Checker = typeof(setmetatable(
@@ -48,13 +52,23 @@ export type Checker = typeof(setmetatable(
 		confirmRefreshAt: { [any]: { [string]: number } }, -- 購入の確認中に refresh を始めた時刻
 		discards: { [any]: { [string]: () -> () } }, -- 購入の確認中の discardPending（呼んだら消す。1回だけ）
 		failUntil: { [any]: { [string]: number } }, -- refresh が全部失敗したあと、次の refresh を始めてよい時刻
+		retryScheduled: { [any]: { [string]: boolean } }, -- 休み明けの確認を予約済み
 	},
 	PassChecker
 ))
 
 function PassChecker.new(deps: Deps): Checker
 	return setmetatable(
-		{ deps = deps, cache = {}, checking = {}, confirming = {}, confirmRefreshAt = {}, discards = {}, failUntil = {} },
+		{
+			deps = deps,
+			cache = {},
+			checking = {},
+			confirming = {},
+			confirmRefreshAt = {},
+			discards = {},
+			failUntil = {},
+			retryScheduled = {},
+		},
 		PassChecker
 	)
 end
@@ -89,6 +103,51 @@ end
 -- 今の状態（キャッシュだけ。待たない）
 function PassChecker.state(self: Checker, player: any, key: string): MonetizationLogic.PassState
 	return MonetizationLogic.passState(self:cached(player, key), self.deps.passId(key))
+end
+
+-- 裏の確認（refresh）を今始める意味があるか: Unknown・まだいる・確認中でない・休み中でない
+-- （MonetizationService の refreshInBackground がこれで決めてから task.spawn する）
+function PassChecker.canStartRefresh(self: Checker, player: any, key: string): boolean
+	local busy = self.checking[player]
+	return self:state(player, key) == "Unknown"
+		and self.deps.isPresent(player)
+		and not (busy and busy[key])
+		and not self:isCoolingDown(player, key)
+end
+
+-- 休み明けの確認を1回だけ予約する（deps.schedule が無ければ何もしない。予約済みなら重ねない）
+local function scheduleRetry(self: Checker, player: any, key: string, seconds: number)
+	local schedule = self.deps.schedule
+	if schedule == nil then
+		return
+	end
+	local s = self.retryScheduled[player]
+	if s == nil then
+		s = {}
+		self.retryScheduled[player] = s
+	end
+	if s[key] then
+		return
+	end
+	s[key] = true
+	schedule(math.max(seconds, 0), function()
+		local cur = self.retryScheduled[player]
+		if cur == nil or cur[key] ~= true then
+			return -- 退出した（forget 済み）
+		end
+		cur[key] = nil
+		if not self.deps.isPresent(player) or self:state(player, key) ~= "Unknown" then
+			return -- 退出した・その間に確認できた
+		end
+		if self:isCoolingDown(player, key) then
+			-- 時計の差で少し早く呼ばれた: 残りを待ってもう一度
+			local t = self.failUntil[player]
+			local untilAt = if t then t[key] else nil
+			scheduleRetry(self, player, key, if untilAt then untilAt - clockNow(self) else 0)
+			return
+		end
+		self:refresh(player, key)
+	end)
 end
 
 -- 購入の確認の discardPending を1回だけ呼ぶ（エラーは無視）
@@ -196,7 +255,10 @@ function PassChecker.refresh(self: Checker, player: any, key: string): Monetizat
 			t = {}
 			self.failUntil[player] = t
 		end
-		t[key] = clockNow(self) + (self.deps.failCooldown or GameConfig.Monetization.PassCheckFailCooldown)
+		local cooldown = self.deps.failCooldown or GameConfig.Monetization.PassCheckFailCooldown
+		t[key] = clockNow(self) + cooldown
+		-- 休み明けに1回だけ確認し直す（次に誰かが呼ぶまで Unknown のままにしない。監査 074b98a【低】）
+		scheduleRetry(self, player, key, cooldown)
 	end
 	return self:state(player, key)
 end
@@ -340,6 +402,7 @@ function PassChecker.forget(self: Checker, player: any)
 	self.confirmRefreshAt[player] = nil
 	self.discards[player] = nil
 	self.failUntil[player] = nil
+	self.retryScheduled[player] = nil -- 予約は呼ばれても何もしない
 end
 
 return PassChecker
