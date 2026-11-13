@@ -472,6 +472,7 @@ function MonetizationService.start()
 	Players.PlayerRemoving:Connect(function(player)
 		checker:forget(player)
 		discardMarks[player] = nil
+		saveGates[player] = nil
 	end)
 	MarketplaceService.PromptGamePassPurchaseFinished:Connect(onGamePassPurchased)
 	MarketplaceService.ProcessReceipt = MonetizationService.processReceipt
