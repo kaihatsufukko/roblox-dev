@@ -168,7 +168,7 @@ local function robuxUi(product: ShopCatalog.RobuxProduct): RobuxUi
 		elseif s == "Checking" then
 			return { tag = nil, button = "確認中…", enabled = false, color = C.Disabled, timer = false }
 		end
-		return { tag = "限定", button = `{price} で買う`, enabled = not processing, color = C.Limited, timer = false }
+		return { tag = if product.group == "Limited" then "限定" else nil, button = `{price} で買う`, enabled = not processing, color = C.Limited, timer = false }
 	elseif product.key == "boost_30m" then
 		local s = ShopLogic.boostCardState(passState(), player:GetAttribute("CanBuyBoost"), ShopState.dataStatus(), boostRemaining())
 		if s == "Unavailable" then
