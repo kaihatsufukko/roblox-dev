@@ -196,6 +196,48 @@ function ShopLayout.nameBox(text: string, width: number, baseSize: number, scale
 	return { textSize = baseSize, lines = lines, height = lines * ShopLayout.lineHeight(baseSize), fits = need <= ShopLayout.FallbackNameLines }
 end
 
+-- 名前の途中で割れないように、改行する場所を決める（「ZENIIパック（」/「小）」のように割れていた）。
+-- 全体が 1 行に入るならそのまま。入らないときは、かっこ（（）()「」【】）の外にある最後の半角スペースを改行にする
+-- （両方の行がそれぞれ 1 行に入るときだけ）。そうでなければ元の文字のまま返す
+local OPEN_BRACKETS = { ["（"] = true, ["("] = true, ["「"] = true, ["【"] = true }
+local CLOSE_BRACKETS = { ["）"] = true, [")"] = true, ["」"] = true, ["】"] = true }
+
+function ShopLayout.breakName(text: string, width: number, textSize: number): string
+	if ShopLayout.linesNeeded(text, width, textSize) <= 1 then
+		return text
+	end
+	local depth, best = 0, nil
+	for pos, cp in utf8.codes(text) do
+		local ch = utf8.char(cp)
+		if OPEN_BRACKETS[ch] then
+			depth += 1
+		elseif CLOSE_BRACKETS[ch] then
+			depth = math.max(depth - 1, 0)
+		elseif ch == " " and depth == 0 then
+			best = pos
+		end
+	end
+	if best == nil then
+		return text
+	end
+	local head, tail = string.sub(text, 1, best - 1), string.sub(text, best + 1)
+	if head == "" or tail == "" then
+		return text
+	end
+	return head .. "\n" .. tail
+end
+
+-- breakName で割った 2 行が、それぞれ 1 行に入る文字の大きさ（baseSize から minSize まで 1 ずつ下げる）。無ければ nil
+function ShopLayout.brokenNameSize(text: string, width: number, baseSize: number, minSize: number): number?
+	for s = baseSize, minSize, -1 do
+		local parts = string.split(ShopLayout.breakName(text, width, s), "\n")
+		if #parts == 2 and ShopLayout.linesNeeded(parts[1], width, s) <= 1 and ShopLayout.linesNeeded(parts[2], width, s) <= 1 then
+			return s
+		end
+	end
+	return nil
+end
+
 ---------------------------------------------------------------------------
 -- 札（タグ）。「不足 あと約18ラウンド」のような長い文字が 1 行で幅 155px になり、カード（128px）をはみ出していた。
 -- 札の幅はカードの中身の幅（アイコンがあればその分も引く）までに抑え、入らないときは折り返す／文字を小さくする

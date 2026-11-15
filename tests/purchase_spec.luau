@@ -1119,7 +1119,7 @@ return function()
 
 	H.section("purchase: トーストの文言（§7）")
 	do
-		eq("pack toast", UiFormat.robuxGrantedText({ kind = "pack", key = "pack_m", zenii = 1500 }, NOW), "ZENIIパック（中） を受け取りました！ +1,500 ZENII")
+		eq("pack toast", UiFormat.robuxGrantedText({ kind = "pack", key = "pack_m", zenii = 1500 }, NOW), "ZENIIパック 中 を受け取りました！ +1,500 ZENII")
 		eq("boost toast", UiFormat.robuxGrantedText({ kind = "boost", key = "boost_30m", boostExpiresAt = NOW + 1800 }, NOW), "30分ZENIIブーストを受け取りました！（残り 30:00）")
 		eq("neon toast", UiFormat.robuxGrantedText({ kind = "pass", key = "neon_set" }, NOW), "ネオンスキンセットを購入しました！スキンタブで装備できます")
 		eq("passUnknown without boost", UiFormat.passUnknownText(1), "（2倍パスを確認できなかったため今回は倍率なし）")

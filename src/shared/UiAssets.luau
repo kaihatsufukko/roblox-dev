@@ -50,6 +50,7 @@ local UiAssets = {
 	-- icon_lock は「不足」以外（使えない・失敗）でも使うので鍵の記号にし、「不足」の文字はカード側でいつも出す
 	Fallback = {
 		icon_coin = "Z",
+		btn_shop = "🛒", -- HUD のショップボタン。画像の ID を入れると画像に切り替わる
 		icon_lock = "🔒",
 		icon_check = "✔",
 		icon_close = "×",

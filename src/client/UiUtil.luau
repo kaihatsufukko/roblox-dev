@@ -116,6 +116,27 @@ function UiUtil.stroke(parent: Instance, color: Color3, thickness: number, trans
 	return s
 end
 
+-- ゲームパッド／キーボードで選んだときの青い枠（既定の SelectionImage）は、物の外側に描かれてスクロール枠からはみ出して見える。
+-- 内側に収まる枠（SelectionImageObject）に差し替える。3 px 内側
+function UiUtil.insetSelection(target: GuiObject, color: Color3?)
+	local margin = 3
+	local frame = Instance.new("Frame")
+	frame.Name = "SelectionInset"
+	frame.BackgroundTransparency = 1
+	frame.BorderSizePixel = 0
+	frame.Size = UDim2.fromScale(1, 1)
+	local inner = Instance.new("Frame")
+	inner.Name = "Ring"
+	inner.BackgroundTransparency = 1
+	inner.BorderSizePixel = 0
+	inner.Position = UDim2.fromOffset(margin, margin)
+	inner.Size = UDim2.new(1, -margin * 2, 1, -margin * 2)
+	inner.Parent = frame
+	UiUtil.corner(inner, 10)
+	UiUtil.stroke(inner, color or UiUtil.Colors.Equip, 3)
+	target.SelectionImageObject = frame
+end
+
 -- 明るいパネル用の文字（UIScale 前の設計値で最小 21）
 function UiUtil.inkLabel(name: string, parent: Instance, text: string, textSize: number, size: UDim2, position: UDim2?): TextLabel
 	local l = UiUtil.label(name, parent, text, math.max(textSize, UiUtil.ScaledMinTextSize), size, position)

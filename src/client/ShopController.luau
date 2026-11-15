@@ -90,8 +90,14 @@ end
 -- inkLabel は設計値 21 未満にしないので、TextSize はあとから入れる（実際の画面で 18 px 以上は nameBox が守る）
 local function cardName(card: Instance, text: string, order: number): TextLabel
 	local base = textSize(22, 21)
+	local broken = ShopLayout.breakName(text, geo.cardInnerWidth, base)
 	local box = ShopLayout.nameBox(text, geo.cardInnerWidth, base, geo.scale)
-	local name = UiUtil.inkLabel("Name", card, text, base, UDim2.new(1, 0, 0, box.height))
+	if broken ~= text then
+		-- 「ZENIIパック」/「小」のように名前の切れ目で改行する（2 行）。両方の行が入る大きさまで小さくする（実際の画面で 18 px まで）
+		local size = ShopLayout.brokenNameSize(text, geo.cardInnerWidth, base, ShopLayout.minNameTextSize(geo.scale, base)) or base
+		box = { textSize = size, lines = 2, height = 2 * ShopLayout.lineHeight(size), fits = true }
+	end
+	local name = UiUtil.inkLabel("Name", card, broken, base, UDim2.new(1, 0, 0, box.height))
 	name.TextSize = box.textSize
 	name.TextWrapped = true
 	name.TextTruncate = Enum.TextTruncate.AtEnd -- 見積もりより長かったときだけ
@@ -178,7 +184,8 @@ local function robuxUi(product: ShopCatalog.RobuxProduct): RobuxUi
 	if not ShopState.dataUsable() then
 		return { tag = nil, button = "使えません", enabled = false, color = C.Disabled, timer = false }
 	end
-	return { tag = "限定", button = `{price} で買う`, enabled = not processing, color = C.Limited, timer = false }
+	-- ZENIIパックはいつでも買える Developer Product なので「限定」は付けない（限定は Game Pass の限定スキンだけ）
+	return { tag = nil, button = `{price} で買う`, enabled = not processing, color = C.Limited, timer = false }
 end
 
 ---------------------------------------------------------------------------
@@ -1013,6 +1020,7 @@ local function renderTabs()
 		b.Size = UDim2.fromOffset(140, 56)
 		b.LayoutOrder = i
 		b.Selectable = true
+		UiUtil.insetSelection(b) -- 既定の青い選択枠（外にはみ出す）の代わりに、タブの内側に収まる枠
 		b.Parent = tabBar
 		UiUtil.corner(b, 12)
 		local pad = Instance.new("UIPadding")
