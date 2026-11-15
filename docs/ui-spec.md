@@ -347,9 +347,9 @@ ShopCatalog（【spec案】`src/shared/ShopCatalog.luau`、economy-and-shop.md �
 |---|---|---|---|---|
 | ZENII をふやす | ZENII 2倍パス | Game Pass | ラウンド報酬の ZENII が 2倍。点数・順位には影響しない | 199 R$ |
 | ZENII をふやす | 30分ZENIIブースト | Developer Product | 30分間、ラウンド報酬の ZENII が 1.5倍。2倍パスと重ねても最大2倍 | 25 R$ |
-| ZENII パック | ZENIIパック（小） | Developer Product | 500 ZENII | 49 R$ |
-| ZENII パック | ZENIIパック（中） | Developer Product | 1,500 ZENII | 129 R$ |
-| ZENII パック | ZENIIパック（大） | Developer Product | 4,000 ZENII | 299 R$ |
+| ZENII パック | ZENIIパック小 | Developer Product | 500 ZENII | 49 R$ |
+| ZENII パック | ZENIIパック中 | Developer Product | 1,500 ZENII | 129 R$ |
+| ZENII パック | ZENIIパック大 | Developer Product | 4,000 ZENII | 299 R$ |
 | 限定スキン | ネオンスキンセット | Game Pass | 5種すべての物に Robux 限定のネオン系スキン（見た目のみ） | 199 R$ |
 | 限定スキン | 単品限定スキン（例: ゴールデンボール） | Game Pass（スキンごとに1つ） | Robux 限定スキン1個。永久所持 | 75 R$ |
 
@@ -474,7 +474,7 @@ ShopCatalog（【spec案】`src/shared/ShopCatalog.luau`、economy-and-shop.md �
 
 #### 2.6.3 ZENII パック
 
-- カード: 「ZENIIパック（小）」、大きく `[coin] 500`、値段「R$ 49」。中・大も同じ形（1,500 / 129、4,000 / 299）。
+- カード: 「ZENIIパック小」、大きく `[coin] 500`、値段「R$ 49」。中・大も同じ形（1,500 / 129、4,000 / 299）。
 - 割安度の表示（「お得」など）は MVP では出さない（新しい表現・数字を作らないため。必要なら economy-and-shop.md §3.4 の「1 R$ あたり」を使って別途決める）。
 - 説明: 「ZENII は見た目アイテムにだけ使えます」。
 

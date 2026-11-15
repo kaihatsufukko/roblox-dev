@@ -181,9 +181,9 @@ MVPでは作らない。内容と価格は再承認が必要。
 |---|---|---|---|
 | ZENII 2倍パス | Game Pass（買い切り） | ラウンド報酬のZENIIが **2倍**。点数・順位には影響しない | **199 R$（確定）** |
 | 30分ZENIIブースト | Developer Product | 30分間、ラウンド報酬のZENIIが **1.5倍**。2倍パスと重ねても **最大2倍まで**。2倍パス所持者には表示しない | **25 R$（確定）** |
-| ZENIIパック（小） | Developer Product | 500 ZENII | **49 R$（確定）** |
-| ZENIIパック（中） | Developer Product | 1,500 ZENII | **129 R$（確定）** |
-| ZENIIパック（大） | Developer Product | 4,000 ZENII | **299 R$（確定）** |
+| ZENIIパック小 | Developer Product | 500 ZENII | **49 R$（確定）** |
+| ZENIIパック中 | Developer Product | 1,500 ZENII | **129 R$（確定）** |
+| ZENIIパック大 | Developer Product | 4,000 ZENII | **299 R$（確定）** |
 | 友だち招待ボーナス（任意） | 無料（Robuxなし） | 友だちを招待して一緒に遊ぶとZENIIがもらえる（量・上限は未定） | 0 |
 
 **ZENIIパックの割安度（1 R$ あたりのZENII）**

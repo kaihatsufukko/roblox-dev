@@ -175,9 +175,9 @@ Roblox が ProcessReceipt(receipt) を呼ぶ
 
 | キー（【既存】ShopCatalog） | 名前 | 渡す ZENII | 価格 | 商品 ID（【既存】GameConfig.Monetization） |
 |---|---|---|---|---|
-| `pack_s` | ZENIIパック（小） | 500 | 49 R$ | `PackSmallProductId` = 3730814999（4852d50） |
-| `pack_m` | ZENIIパック（中） | 1,500 | 129 R$ | `PackMediumProductId` = 3730815124（4852d50） |
-| `pack_l` | ZENIIパック（大） | 4,000 | 299 R$ | `PackLargeProductId` = 3730815174（4852d50） |
+| `pack_s` | ZENIIパック小 | 500 | 49 R$ | `PackSmallProductId` = 3730814999（4852d50） |
+| `pack_m` | ZENIIパック中 | 1,500 | 129 R$ | `PackMediumProductId` = 3730815124（4852d50） |
+| `pack_l` | ZENIIパック大 | 4,000 | 299 R$ | `PackLargeProductId` = 3730815174（4852d50） |
 
 - 渡す量は【既存】`ShopCatalog.RobuxProducts[*].zenii` だけを使う（コードに数字を2回書かない）。
 
