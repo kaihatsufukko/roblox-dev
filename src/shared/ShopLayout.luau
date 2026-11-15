@@ -202,6 +202,8 @@ end
 local OPEN_BRACKETS = { ["（"] = true, ["("] = true, ["「"] = true, ["【"] = true }
 local CLOSE_BRACKETS = { ["）"] = true, [")"] = true, ["」"] = true, ["】"] = true }
 
+local PACK_PREFIX = "ZENIIパック"
+
 function ShopLayout.breakName(text: string, width: number, textSize: number): string
 	if ShopLayout.linesNeeded(text, width, textSize) <= 1 then
 		return text
@@ -217,10 +219,15 @@ function ShopLayout.breakName(text: string, width: number, textSize: number): st
 			best = pos
 		end
 	end
-	if best == nil then
+	local head, tail
+	if best ~= nil then
+		head, tail = string.sub(text, 1, best - 1), string.sub(text, best + 1)
+	elseif string.sub(text, 1, #PACK_PREFIX) == PACK_PREFIX and #text > #PACK_PREFIX then
+		-- スペースなしの「ZENIIパック小」は「ZENIIパック」と「小」の間で割る
+		head, tail = PACK_PREFIX, string.sub(text, #PACK_PREFIX + 1)
+	else
 		return text
 	end
-	local head, tail = string.sub(text, 1, best - 1), string.sub(text, best + 1)
 	if head == "" or tail == "" then
 		return text
 	end

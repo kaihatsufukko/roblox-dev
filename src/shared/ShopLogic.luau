@@ -465,6 +465,9 @@ function ShopLogic.itemCardState(
 	else
 		isOwned = ShopCatalog.isFree(entry) or table.find(owned, entry.id) ~= nil
 	end
+	if isOwned and entry.pass ~= nil and not ShopLogic.isPassItemOnSale(entry) then
+		return "Preparing" -- 売る前のパス物は、持っていても装備ボタンを出さない
+	end
 	if isOwned then
 		local eq = equipped
 		if eq then

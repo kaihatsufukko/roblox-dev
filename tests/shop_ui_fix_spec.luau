@@ -36,8 +36,9 @@ return function()
 		eq("no break inside brackets", ShopLayout.breakName("ABCDEFGH（あ い）", 60, 22), "ABCDEFGH（あ い）")
 		eq("fits on one line stays", ShopLayout.breakName("小", 200, 22), "小")
 		eq("breaks at outside space", ShopLayout.breakName("ZENIIパック 小", 130, 22), "ZENIIパック\n小")
-		eq("size shrinks until both lines fit", ShopLayout.brokenNameSize("ZENIIパック 小", 160, 22, 18) ~= nil, true)
-		eq("wide card: one line, no forced break", ShopLayout.brokenNameSize("ZENIIパック 小", 400, 22, 18), nil)
+		eq("breaks without space", ShopLayout.breakName("ZENIIパック小", 130, 22), "ZENIIパック\n小")
+		eq("size shrinks until both lines fit", ShopLayout.brokenNameSize("ZENIIパック小", 160, 22, 18) ~= nil, true)
+		eq("wide card: one line, no forced break", ShopLayout.brokenNameSize("ZENIIパック小", 400, 22, 18), nil)
 	end
 
 	H.section("shop_ui_fix 2: 「限定」は Game Pass の限定だけ")

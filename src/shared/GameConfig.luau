@@ -258,9 +258,9 @@ GameConfig.Monetization = {
 	BoostProductId = 3730814861, -- 30分ZENIIブースト（Developer Product 25 R$）
 	BoostDurationSeconds = 30 * 60, -- 1回の購入で延びる秒数（重ねると延長）
 	-- ui-spec.md §2.3 の残りの Robux 商品（売るかどうかは ShopCatalog の granted で決まる）
-	PackSmallProductId = 3730814999, -- ZENIIパック（小）500 ZENII（Developer Product 49 R$）
-	PackMediumProductId = 3730815124, -- ZENIIパック（中）1,500 ZENII（Developer Product 129 R$）
-	PackLargeProductId = 3730815174, -- ZENIIパック（大）4,000 ZENII（Developer Product 299 R$）
+	PackSmallProductId = 3730814999, -- ZENIIパック小500 ZENII（Developer Product 49 R$）
+	PackMediumProductId = 3730815124, -- ZENIIパック中1,500 ZENII（Developer Product 129 R$）
+	PackLargeProductId = 3730815174, -- ZENIIパック大4,000 ZENII（Developer Product 299 R$）
 	NeonSetPassId = 2089460368, -- ネオンスキンセット（Game Pass 199 R$）
 	-- 単品限定スキン（Game Pass 75 R$）。skinId -> ID（docs/cosmetic-spec.md §4.3.1。【決定 2026-11-12】ゴールデンボール 1種）。
 	-- キー = スキンの id = Game Pass のキー（ShopCatalog.Entries の pass・RobuxProducts の key と同じ）。

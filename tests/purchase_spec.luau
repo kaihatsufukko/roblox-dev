@@ -890,8 +890,14 @@ return function()
 
 		local e = ShopCatalog.get("skin_ball_neonnight") :: any
 		local eqState = { skins = { Ball = "skin_ball_neonnight" }, landing = "land_dust", title = "title_rookie" }
-		eq("item card Owned+equipped -> Equipped", ShopLogic.itemCardState(e, {}, eqState, 0, true, false, "Owned"), "Equipped")
-		eq("item card Owned -> Owned", ShopLogic.itemCardState(e, {}, nil, 0, true, false, "Owned"), "Owned")
+		-- 売っている間だけ Equipped/Owned（売る前は持っていても Preparing。監査 f1a32d0）
+		H.withEffectReady(nil, function()
+			H.withGranted({ "neon_set" }, function()
+				eq("item card Owned+equipped -> Equipped", ShopLogic.itemCardState(e, {}, eqState, 0, true, false, "Owned"), "Equipped")
+				eq("item card Owned -> Owned", ShopLogic.itemCardState(e, {}, nil, 0, true, false, "Owned"), "Owned")
+			end)
+		end)
+		eq("item card Owned before sale -> Preparing", ShopLogic.itemCardState(e, {}, eqState, 0, true, false, "Owned"), "Preparing")
 		eq("item card not for sale -> Preparing", ShopLogic.itemCardState(e, {}, nil, 999999, true, false, "NotOwned", 123), "Preparing")
 		eq("item card id in owned list but no pass -> not owned", ShopLogic.itemCardState(e, { "skin_ball_neonnight" }, eqState, 0, true, false, "NotOwned", 123), "Preparing")
 		eq("item card data unusable first", ShopLogic.itemCardState(e, {}, nil, 0, false, false, "Owned"), "Unavailable")
@@ -1119,7 +1125,7 @@ return function()
 
 	H.section("purchase: トーストの文言（§7）")
 	do
-		eq("pack toast", UiFormat.robuxGrantedText({ kind = "pack", key = "pack_m", zenii = 1500 }, NOW), "ZENIIパック 中 を受け取りました！ +1,500 ZENII")
+		eq("pack toast", UiFormat.robuxGrantedText({ kind = "pack", key = "pack_m", zenii = 1500 }, NOW), "ZENIIパック中 を受け取りました！ +1,500 ZENII")
 		eq("boost toast", UiFormat.robuxGrantedText({ kind = "boost", key = "boost_30m", boostExpiresAt = NOW + 1800 }, NOW), "30分ZENIIブーストを受け取りました！（残り 30:00）")
 		eq("neon toast", UiFormat.robuxGrantedText({ kind = "pass", key = "neon_set" }, NOW), "ネオンスキンセットを購入しました！スキンタブで装備できます")
 		eq("passUnknown without boost", UiFormat.passUnknownText(1), "（2倍パスを確認できなかったため今回は倍率なし）")

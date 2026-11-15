@@ -193,7 +193,10 @@ function PassChecker.checkOnce(self: Checker, player: any, key: string): boolean
 	setCache(self, player, key, MonetizationLogic.mergePassCheck(self:cached(player, key), owns == true))
 	local f = self.deps.onChecked
 	if f then
-		f(player, key)
+		local okNotify, err = pcall(f, player, key)
+		if not okNotify then
+			warn(`[PassChecker] onChecked failed: {err}`) -- 通知のエラーで checking を外し忘れない
+		end
 	end
 	return true
 end
@@ -319,7 +322,10 @@ function PassChecker.confirmPurchase(
 	local function notify()
 		local f = self.deps.onChecked
 		if f then
-			f(player, key)
+			local okNotify, err = pcall(f, player, key)
+			if not okNotify then
+				warn(`[PassChecker] onChecked failed: {err}`)
+			end
 		end
 	end
 	notify()
