@@ -377,8 +377,8 @@ return function()
 			if not fs.isFile(`assets/ui/{name}.png`) then
 				missing ..= name .. " "
 			end
-			if id ~= "rbxassetid://0" then
-				extra ..= name .. " "
+			if not string.match(id, "^rbxassetid://%d+$") or id == "rbxassetid://0" then
+				extra ..= name .. " (id) "
 			end
 		end
 		for _, file in fs.readDir("assets/ui") do
@@ -388,8 +388,9 @@ return function()
 			end
 		end
 		check("every UiAssets key has assets/ui/<name>.png", missing == "", missing)
-		check("every png has a key, all placeholders", extra == "", extra)
-		check("placeholder detected", UiAssets.isPlaceholder(UiAssets.get("icon_coin")))
+		check("every png has a key, all ids real (non-zero)", extra == "", extra)
+		check("real id is not placeholder", not UiAssets.isPlaceholder(UiAssets.get("icon_coin")))
+		check("rbxassetid://0 is placeholder", UiAssets.isPlaceholder("rbxassetid://0"))
 		check("real id not placeholder", not UiAssets.isPlaceholder("rbxassetid://123"))
 		check("unknown name -> placeholder", UiAssets.isPlaceholder(UiAssets.get("nope")))
 	end

@@ -62,7 +62,8 @@ return function()
 
 	H.section("shop_ui_fix 4: HUD のショップボタンは画像なしでも空にならない")
 	do
-		check("btn_shop placeholder", UiAssets.isPlaceholder(UiAssets.get("btn_shop")))
+		check("btn_shop real id -> image used", not UiAssets.isPlaceholder(UiAssets.get("btn_shop")))
+		check("id 0 -> placeholder", UiAssets.isPlaceholder("rbxassetid://0"))
 		check("btn_shop has fallback text", (UiAssets.Fallback.btn_shop or "") ~= "")
 	end
 end

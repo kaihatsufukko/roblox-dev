@@ -96,11 +96,12 @@ return function()
 		eq("BeachBall -> item_beachball", UiAssets.itemIcon("BeachBall"), "item_beachball")
 	end
 
-	H.section("仮の画像のあいだは今の文字に戻る")
+	H.section("本物のIDでは画像、仮ID(0)では今の文字に戻る")
 	do
 		-- 新しくつないだ画像は代用の文字を持たない（画像が無いあいだは呼び出し側が今の文字・図形を出す）
 		for _, name in { "tab_skin", "icon_timer", "icon_reticle", "btn_throw", "ring_charge_half", "bar_charge", "frame_card_9slice" } do
-			check(`{name} placeholder`, UiAssets.isPlaceholder(UiAssets.get(name)))
+			check(`{name} real id -> image used`, not UiAssets.isPlaceholder(UiAssets.get(name)))
+			check(`{name} id 0 -> placeholder`, UiAssets.isPlaceholder("rbxassetid://0"))
 			eq(`{name} no fallback text`, UiAssets.Fallback[name], nil)
 		end
 		check("empty id is placeholder", UiAssets.isPlaceholder(""))
