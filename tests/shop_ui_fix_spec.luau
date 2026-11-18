@@ -53,6 +53,31 @@ return function()
 		end
 	end
 
+	H.section("shop_ui_fix 2b: スマホ幅は短い名前で「小・中・大」が残る")
+	do
+		local shorts = { pack_s = "Zパック小", pack_m = "Zパック中", pack_l = "Zパック大" }
+		for key, short in shorts do
+			local p = ShopCatalog.getRobux(key)
+			eq(`{key} shortDisplayName`, if p then p.shortDisplayName else nil, short)
+			local suffix = string.sub(short, #"Zパック" + 1)
+			for _, width in { 86, 107, 119 } do
+				local broken = ShopLayout.breakName(short, width, 21)
+				check(`{key} w{width} keeps {suffix}`, string.find(broken, suffix, 1, true) ~= nil)
+				local lines = string.split(broken, "\n")
+				check(`{key} w{width} at most 2 lines`, #lines <= 2)
+				if broken ~= short then
+					eq(`{key} w{width} break`, broken, "Zパック\n" .. suffix)
+					check(`{key} w{width} brokenNameSize`, ShopLayout.brokenNameSize(short, width, 21, 18) ~= nil)
+				end
+			end
+		end
+		-- Regular は従来の「ZENIIパック小」の改行のまま
+		eq("regular break", ShopLayout.breakName("ZENIIパック小", 110, 22), "ZENIIパック\n小")
+		eq("regular displayName unchanged", (ShopCatalog.getRobux("pack_s") :: any).displayName, "ZENIIパック小")
+		local src = fs.readFile("src/client/ShopController.luau")
+		check("robuxCard uses shortDisplayName on Compact", string.find(src, 'layout == "Compact" and product.shortDisplayName', 1, true) ~= nil)
+	end
+
 	H.section("shop_ui_fix 3: タブの選択枠は内側")
 	do
 		local src = fs.readFile("src/client/ShopController.luau")

@@ -724,7 +724,7 @@ local function robuxCard(parent: Instance, product: ShopCatalog.RobuxProduct, or
 	end
 	local ui = robuxUi(product)
 	local parts: { number } = {} -- 中身の高さ（ShopLayout.cardHeight）
-	local name = cardName(card, product.displayName, 1)
+	local name = cardName(card, if layout == "Compact" and product.shortDisplayName then product.shortDisplayName else product.displayName, 1)
 	table.insert(parts, name.Size.Y.Offset)
 	if product.zenii then
 		local f, amount = UiUtil.coinAmount("Amount", card, textSize(26, 24))

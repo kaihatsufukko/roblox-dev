@@ -216,6 +216,7 @@ export type RobuxProduct = {
 	kind: RobuxKind,
 	group: RobuxGroup,
 	displayName: string,
+	shortDisplayName: string?, -- スマホ幅（Compact）のカードだけで使う短い名前（「Zパック小」等）
 	priceRobux: number,
 	description: string,
 	zenii: number?, -- ZENII パックの枚数
@@ -258,6 +259,7 @@ ShopCatalog.RobuxProducts = {
 		kind = "Product",
 		group = "Pack",
 		displayName = "ZENIIパック小",
+		shortDisplayName = "Zパック小",
 		priceRobux = 49,
 		description = "ZENII は見た目アイテムにだけ使えます",
 		zenii = 500,
@@ -271,6 +273,7 @@ ShopCatalog.RobuxProducts = {
 		kind = "Product",
 		group = "Pack",
 		displayName = "ZENIIパック中",
+		shortDisplayName = "Zパック中",
 		priceRobux = 129,
 		description = "ZENII は見た目アイテムにだけ使えます",
 		zenii = 1500,
@@ -284,6 +287,7 @@ ShopCatalog.RobuxProducts = {
 		kind = "Product",
 		group = "Pack",
 		displayName = "ZENIIパック大",
+		shortDisplayName = "Zパック大",
 		priceRobux = 299,
 		description = "ZENII は見た目アイテムにだけ使えます",
 		zenii = 4000,
