@@ -198,7 +198,7 @@ function TutorialText.card(n: number, inputKind: string): Card
 	return {
 		index = 5,
 		title = "ZENII で 見た目を かえよう",
-		body = { "ラウンドが 終わると ZENII が もらえるよ。", "ショップで スキンや エフェクトが 買えるよ。" },
+		body = { "ラウンドが 終わると ZENII が もらえるよ。", "ショップで 称号が 買えるよ。" },
 		small = "見た目だけ かわるよ。強さは おなじだよ。",
 		pictures = { "icon_coin", "btn_shop" },
 	}
