@@ -19,3 +19,6 @@ jobs:
 
       - name: Run Lune tests
         run: lune run tests/run
+
+      - name: Check UI asset types (Image only)
+        run: lune run tools/check_asset_types
