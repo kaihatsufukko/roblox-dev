@@ -296,6 +296,9 @@ local function picture(name: string, parent: Instance, px: number)
 		c.CornerRadius = UDim.new(0.5, 0)
 		c.Parent = f
 		UiUtil.stroke(f, C.Accent, 3)
+		-- 丸の中央に箱の絵（丸の6割）。「光る円の上の物を拾う」と分かるように
+		local crate = UiUtil.icon("item_crate", f, UDim2.fromScale(0.6, 0.6), UDim2.fromScale(0.2, 0.2))
+		crate.Name = "RingCrate"
 	elseif name == "gauge" then
 		local holder = Instance.new("Frame")
 		holder.Name = "GaugeHolder"

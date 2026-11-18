@@ -9,6 +9,7 @@ local TutorialHintLogic = require("../src/shared/TutorialHintLogic")
 local TutorialLogic = require("../src/shared/TutorialLogic")
 local TutorialText = require("../src/shared/TutorialText")
 local UiAssets = require("../src/shared/UiAssets")
+local fs = require("@lune/fs")
 
 local NAN = 0 / 0
 local KINDS = { "Pc", "Touch", "Gamepad" }
@@ -675,5 +676,12 @@ return function()
 		end
 		eq("T29 Fallback btn_help", UiAssets.Fallback.btn_help, "？")
 		eq("T29 Fallback icon_hint", UiAssets.Fallback.icon_hint, "！")
+	end
+	---------------------------------------------------------------------------
+	H.section("1ページ目の光る円に箱の絵")
+	do
+		local src = fs.readFile("src/client/TutorialController.luau")
+		check("ring に item_crate を重ねる", string.find(src, 'UiUtil.icon("item_crate", f, UDim2.fromScale(0.6, 0.6)', 1, true) ~= nil)
+		check("item_crate は本物の画像", not UiAssets.isPlaceholder(UiAssets.get("item_crate")))
 	end
 end
