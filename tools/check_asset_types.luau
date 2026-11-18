@@ -7,7 +7,7 @@ local task = require("@lune/task")
 local serde = require("@lune/serde")
 
 local src = fs.readFile("src/shared/UiAssets.luau")
-local bad, checked = 0, 0
+local bad, checked, unknown = 0, 0, 0
 for key, id in string.gmatch(src, '([%w_]+)%s*=%s*"rbxassetid://(%d+)"') do
 	if id ~= "0" then
 		checked += 1
@@ -21,8 +21,8 @@ for key, id in string.gmatch(src, '([%w_]+)%s*=%s*"rbxassetid://(%d+)"') do
 			task.wait(2)
 		end
 		if not res then
-			print(("?? %s (%s): 種類を確かめられませんでした"):format(key, id))
-			bad += 1
+			print(("警告 %s (%s): Robloxにつながらず種類を確かめられませんでした"):format(key, id))
+			unknown += 1
 		else
 			local t = serde.decode("json", res.body).AssetTypeId
 			if t ~= 1 then
@@ -32,5 +32,9 @@ for key, id in string.gmatch(src, '([%w_]+)%s*=%s*"rbxassetid://(%d+)"') do
 		end
 	end
 end
-print(("%d個中 %d個が画像ではない/確認できない"):format(checked, bad))
+print(("%d個中 画像ではない: %d個、確かめられない（警告のみ）: %d個"):format(checked, bad, unknown))
+if checked == 0 then
+	print("NG: UiAssets.luau から番号を1つも読み取れませんでした（書き方が変わった可能性）")
+	process.exit(1)
+end
 process.exit(if bad == 0 then 0 else 1)
