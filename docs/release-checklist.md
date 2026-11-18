@@ -23,7 +23,7 @@
 ## 1. 画像（アセット）
 
 `assets/ui/` には、ゲームで使う PNG 画像が **35枚** あります（ほかに `assets/ui/src/` に元絵が26枚ありますが、これはアップロードしません）。
-今はコードの中の画像の番号がすべて仮（`rbxassetid://0`）なので、ゲームの中では画像の代わりに文字（「Z」「×」など）が出ています。
+35枚は 2026-11-16/17 に Roblox へアップロード済みです（日本時間 2026-11-17 04:32〜04:33。UTC では 11-16 夜）。`src/shared/UiAssets.luau` には本物の画像ID（種類1）が入っています。最初の b910f09 ではデカールIDが入っていましたが、038de1e で画像IDに差し替えました。種類の確認は `lune run tools/check_asset_types`（8ed3d38、2993281）です。仮の番号（`rbxassetid://0`）のときは、今までどおり文字の代用表示になります。
 
 **35枚の名前**
 
@@ -40,13 +40,13 @@
 
 | # | やること | 担当 | 状態 | 根拠 |
 |---|---|---|---|---|
-| A1 | 35枚の画像を Roblox にアップロードする（Creator Dashboard か Studio の Asset Manager から） | オーナー | 未 | `src/shared/UiAssets.luau:9-46`（全部 `rbxassetid://0`） |
-| A2 | Roblox の **画像の審査（モデレーション）** が通るのを待つ。通るまでは画像が表示されない。落ちた画像は直して出し直す | オーナー | 未 | 同上 |
-| A3 | アップロードでもらえた番号（アセットID）を一覧にして、スクリプターに渡す | オーナー | 未 | — |
-| A4 | `src/shared/UiAssets.luau` の `rbxassetid://0` を、本物の番号（`rbxassetid://123456…`）に35か所差し替える | スクリプター | 未 | `src/shared/UiAssets.luau:9-46` |
-| A5 | **A4 と同時に、テストも直す。** 今のテストは「全部が仮の番号であること」を確かめているので、本物の番号を入れると **テストが落ちる**（`every png has a key, all placeholders` と `placeholder detected`） | スクリプター | 未 | `tests/shop_spec.luau:364-376` |
+| A1 | 35枚の画像を Roblox にアップロードする（Creator Dashboard か Studio の Asset Manager から） | オーナー | 済（2026-11-16/17 に35枚をアップロード。番号は b910f09 で入れ、038de1e で画像IDに差し替え） | `src/shared/UiAssets.luau` の Ids（35か所とも本物の番号。作成時刻は日本時間 2026-11-17 04:32〜04:33） |
+| A2 | Roblox の **画像の審査（モデレーション）** が通るのを待つ。通るまでは画像が表示されない。落ちた画像は直して出し直す | オーナー | 済（35枚とも審査 Completed。種類はすべて Image（1）、持ち主 Urusa_T。2026-11-19 にサムネイルAPIで確認。種類チェックは 8ed3d38 / 2993281 の `lune run tools/check_asset_types`） | 同上 |
+| A3 | アップロードでもらえた番号（アセットID）を一覧にして、スクリプターに渡す | オーナー | 済（番号は UiAssets.luau に入っている。b910f09、差し替え 038de1e） | `src/shared/UiAssets.luau` |
+| A4 | `src/shared/UiAssets.luau` の `rbxassetid://0` を、本物の番号（`rbxassetid://123456…`）に35か所差し替える | スクリプター | 済（b910f09 で35か所を差し替え。最初はデカールIDだったため白い四角になった。038de1e で画像IDに直し） | `src/shared/UiAssets.luau` の Ids |
+| A5 | **A4 と同時に、テストも直す。** 今のテストは「全部が仮の番号であること」を確かめているので、本物の番号を入れると **テストが落ちる**（`every png has a key, all placeholders` と `placeholder detected`） | スクリプター | 済（b910f09。テストは「全部が0でない本物の番号」を確かめるように変更済み。038de1e のあとでも通過） | `tests/shop_spec.luau:373-395`（`every png has a key, all ids real (non-zero)`）、`tests/ui_assets_spec.luau` |
 | A6 | 今コードが実際に使っている画像は8枚だけ（icon_coin, icon_lock, icon_check, icon_close, icon_crown_gold/silver/bronze, btn_shop）。残り27枚（投げる物・タブ・照準・投げるボタン など）は、画面の側がまだ画像を使うようになっていない。公開までに画面につなぐか、文字のままで出すかを決める **【決定 2026-11-12】27枚は画面につなぐ。遊び方表示の次にスクリプターが作る** | プロデューサー | ほぼ済（8f99b69 で24枚をつないだ。tab_featured・badge_new・btn_emote は使う場所がなく、理由は `UiAssets.Unused`） | `src/client/` の `UiUtil.icon(...)` の呼び出し（ShopController・ResultController・DataStatusController・UiUtil だけ） |
-| A7 | UiAssets のコメントにある `tests/ui_spec.luau` は存在しない（実際の確認は `tests/shop_spec.luau` にある）。コメントを直す（小さい） | スクリプター | 未 | `src/shared/UiAssets.luau:5` |
+| A7 | UiAssets のコメントにある `tests/ui_spec.luau` は存在しない（実際の確認は `tests/shop_spec.luau` にある）。コメントを直す（小さい） | スクリプター | 済（8f99b69。コメントは `tests/shop_spec.luau` と `tests/ui_assets_spec.luau`。`tests/ui_spec.luau` への言及はなし。`tests/ui_assets_spec.luau` の A7 項目でも確認） | `src/shared/UiAssets.luau:5-6` |
 
 ---
 
@@ -110,7 +110,15 @@
 | I7 | I6 で保存データに `tutorialDone` を足すと、今あるテストが2つ落ちる。一緒に直す（`tests/purchase_spec.luau:747`、`tests/save_queue_spec.luau` の SAMPLE）。保存データの版は 4 のまま | スクリプター | 済（8c01787） | tutorial-spec.md §13.1 |
 | I8 | 効果音・BGM が無い（コードに音の処理が無い）。自作か、Roblox で使ってよい音源かを決める | オーナー | 未 | game-spec.md §12 #14 |
 | I9 | ZENIIパックを買った人が入った直後に、たまっていたレシートが正しく渡されるか（Roblox がいつ送り直すか）を、Roblox の最新の説明で確かめる | スクリプター | 要確認 | purchase-grant-spec.md §12 #1 |
-| I10 | 公開前に、遊び方カード5の「ショップで スキンや エフェクトが 買えるよ。」と、ショップの中身（I5 で隠している物が出ているか）が合っているか確かめる | プランナー／テスト | 未 | `src/shared/TutorialText.luau`、`GameConfig.Shop.EffectReady` |
+| I10 | 公開前に、遊び方カード5の「ショップで スキンや エフェクトが 買えるよ。」と、ショップの中身（I5 で隠している物が出ているか）が合っているか確かめる | プランナー／テスト | 要確認（不一致。2026-11-19 にコードを確認。修正案は下の注記。コードは変えていない） | `src/shared/TutorialText.luau` のカード5、`GameConfig.Shop.EffectReady`、`ShopCatalog.isCategoryListed` |
+
+**I10 の確認メモ（2026-11-19）**
+
+- カード5の本文は「ラウンドが 終わると ZENII が もらえるよ。」「ショップで スキンや エフェクトが 買えるよ。」（小さく「見た目だけ かわるよ。強さは おなじだよ。」）。
+- 今の `GameConfig.Shop.EffectReady` は Skin = false、Landing = false、Emote = false、Title = true。効果がまだないカテゴリはショップに出さず、ZENII でも買えない（I5、`ShopCatalog.isCategoryListed`）。
+- そのため、今ショップに出ているのは **称号** と **Robux商品**（ZENII 2倍パス、30分ブースト、ZENIIパック小／中／大）だけ。スキン・着地エフェクト・エモート、ネオンスキンセット、ゴールデンボールは出ていない。
+- 文言はショップの中身と **合っていない**。
+- **直し方の案（チェックリストのみ。コードも tutorial-spec.md も、ここでは変えていない）**: カード5の2行目を「ショップで 称号が 買えるよ。」にする。見出し「ZENII で 見た目を かえよう」と小さい行はそのままでも意味は通る（称号も見た目の一種）。Skin / Landing / Emote を出せるようになったら、元の「ショップで スキンや エフェクトが 買えるよ。」に戻してよい。
 
 ---
 
@@ -130,12 +138,12 @@
 
 ## 5. ゲームのページ（Roblox のサイトに出る所）
 
-リポジトリには、ゲームのページ用の画像や文章はまだありません。
+説明文の下書きは `docs/store-listing.md` にあります（G2、確認はオーナー）。アイコンとサムネイルの画像はまだありません（G3・G4）。
 
 | # | やること | 担当 | 状態 | 根拠 |
 |---|---|---|---|---|
 | G1 | タイトルを『ワイワイワイルド』にする（ゲームメーカー名『ナンダイバヨメ』） | オーナー | 未（名前は決定済み） | game-spec.md §12 #15 |
-| G2 | 説明文を書く（遊び方、「お金で強くならない」ことなど）。「強くなる」「有利」のような言葉は使わない | プランナー（確認はオーナー） | 未 | economy-and-shop.md §1.1、ui-spec.md §8.6 #52 |
+| G2 | 説明文を書く（遊び方、「お金で強くならない」ことなど）。「強くなる」「有利」のような言葉は使わない | プランナー（確認はオーナー） | 作業中（下書きは `docs/store-listing.md`。確認はオーナー） | economy-and-shop.md §1.1、ui-spec.md §8.6 #52、`docs/store-listing.md` |
 | G3 | ゲームのアイコン（**512×512**）を作ってアップロード | オーナー（作る人は要確認） | 未 | `assets/` に無い |
 | G4 | サムネイル（ゲーム画面の画像や動画）を作ってアップロード | オーナー（作る人は要確認） | 未 | `assets/` に無い |
 | G5 | **年齢区分の質問票（Maturity & Compliance の質問、Experience Guidelines）に答える。** 内容を変えたら答え直す | オーナー | 未 | game-spec.md §13 #1 |
@@ -192,7 +200,7 @@
 
 Roblox のアカウントでの操作と、お金・公開にかかわる決定です。
 
-1. **画像35枚のアップロード**と、審査が通ったかの確認。番号をスクリプターに渡す（A1〜A3）
+1. **画像35枚のアップロードと審査、番号の受け渡し（A1〜A3）は済み**（2026-11-16/17 にアップロード、審査 Completed、番号は UiAssets に入り済み）
 2. **Creator Dashboard で商品を作る**: Game Pass（2倍パス 199 R$、ネオンスキンセット 199 R$）、Developer Product（ブースト 25 R$、パック 49 / 129 / 299 R$）。番号をスクリプターに渡す（P1・P2）
 3. **単品限定スキン（75 R$）の中身を決める**（P3）
 4. **返金の扱い（ZENII は引かず記録だけ）を確認する**（P8）
